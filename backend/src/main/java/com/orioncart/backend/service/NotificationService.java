@@ -25,12 +25,16 @@ public class NotificationService {
     public static final String TYPE_LOW_STOCK = "LOW_STOCK";
     public static final String TYPE_REVIEW_PROMPT = "REVIEW_PROMPT";
     public static final String TYPE_DISPUTE = "DISPUTE";
+    public static final String TYPE_STOCK_RESTOCKED = "STOCK_RESTOCKED";
 
     @Autowired
     private NotificationRepository notificationRepository;
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired(required = false)
+    private RealtimeEventService realtimeEventService;
 
     public List<NotificationDTO> getNotifications(Long userId) {
         return notificationRepository.findByRecipient_IdOrderByCreatedAtDesc(userId).stream()
@@ -194,7 +198,10 @@ public class NotificationService {
         notification.setMessage(message);
         notification.setLink(link);
         notification.setCreatedAt(LocalDateTime.now());
-        notificationRepository.save(notification);
+        Notification saved = notificationRepository.save(notification);
+        if (realtimeEventService != null) {
+            realtimeEventService.sendToUser(recipientId, "notification", toDto(saved));
+        }
     }
 
     private NotificationDTO toDto(Notification notification) {

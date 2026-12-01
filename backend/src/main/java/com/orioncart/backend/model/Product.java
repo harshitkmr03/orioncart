@@ -28,6 +28,11 @@ public class Product {
     @Column(name = "image_url")
     private String imageUrl;
 
+    @Column(name = "unit_label")
+    private String unitLabel;
+
+    private Double mrp;
+
     @ManyToOne
     @JoinColumn(name = "shop_id", nullable = false)
     @JsonIgnore
@@ -112,6 +117,22 @@ public class Product {
 
     public void setImageUrl(String imageUrl) {
         this.imageUrl = imageUrl;
+    }
+
+    public String getUnitLabel() {
+        return unitLabel;
+    }
+
+    public void setUnitLabel(String unitLabel) {
+        this.unitLabel = unitLabel;
+    }
+
+    public Double getMrp() {
+        return mrp;
+    }
+
+    public void setMrp(Double mrp) {
+        this.mrp = mrp;
     }
 
     public Shop getShop() {

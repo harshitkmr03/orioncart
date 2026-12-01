@@ -74,6 +74,30 @@ public class Order {
     @Column(name = "payment_status")
     private String paymentStatus; // PENDING, PAID, FAILED
 
+    @Column(name = "awb_number")
+    private String awbNumber;
+
+    @Column(name = "tracking_url")
+    private String trackingUrl;
+
+    @Column(name = "driver_id")
+    private Long driverId;
+
+    @Column(name = "driver_name")
+    private String driverName;
+
+    @Column(name = "driver_phone")
+    private String driverPhone;
+
+    @Column(name = "driver_latitude")
+    private Double driverLatitude;
+
+    @Column(name = "driver_longitude")
+    private Double driverLongitude;
+
+    @Column(name = "dispatched_at")
+    private LocalDateTime dispatchedAt;
+
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
@@ -81,7 +105,7 @@ public class Order {
     private List<OrderItem> items;
 
     public enum OrderStatus {
-        PENDING, CONFIRMED, READY, COMPLETED, CANCELLED, DELIVERED, COLLECTED
+        PENDING, CONFIRMED, READY, OUT_FOR_DELIVERY, COMPLETED, CANCELLED, DELIVERED, COLLECTED
     }
 
     public enum DeliveryMethod {
@@ -284,6 +308,70 @@ public class Order {
         this.paymentStatus = paymentStatus;
     }
 
+    public String getAwbNumber() {
+        return awbNumber;
+    }
+
+    public void setAwbNumber(String awbNumber) {
+        this.awbNumber = awbNumber;
+    }
+
+    public String getTrackingUrl() {
+        return trackingUrl;
+    }
+
+    public void setTrackingUrl(String trackingUrl) {
+        this.trackingUrl = trackingUrl;
+    }
+
+    public Long getDriverId() {
+        return driverId;
+    }
+
+    public void setDriverId(Long driverId) {
+        this.driverId = driverId;
+    }
+
+    public String getDriverName() {
+        return driverName;
+    }
+
+    public void setDriverName(String driverName) {
+        this.driverName = driverName;
+    }
+
+    public String getDriverPhone() {
+        return driverPhone;
+    }
+
+    public void setDriverPhone(String driverPhone) {
+        this.driverPhone = driverPhone;
+    }
+
+    public Double getDriverLatitude() {
+        return driverLatitude;
+    }
+
+    public void setDriverLatitude(Double driverLatitude) {
+        this.driverLatitude = driverLatitude;
+    }
+
+    public Double getDriverLongitude() {
+        return driverLongitude;
+    }
+
+    public void setDriverLongitude(Double driverLongitude) {
+        this.driverLongitude = driverLongitude;
+    }
+
+    public LocalDateTime getDispatchedAt() {
+        return dispatchedAt;
+    }
+
+    public void setDispatchedAt(LocalDateTime dispatchedAt) {
+        this.dispatchedAt = dispatchedAt;
+    }
+
     public OrderStatus getStatus() {
         return status;
     }
@@ -297,7 +385,7 @@ public class Order {
     }
 
     public void setItems(List<OrderItem> items) {
-        this.items = items;
+        this.items = items == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(items);
     }
 }
 

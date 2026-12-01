@@ -23,7 +23,7 @@ const CartDrawer = ({ isOpen, onClose, items = [], onUpdateQuantity, onClear }) 
         try {
             navigate('/checkout');
             onClose();
-        } catch (e) {
+        } catch {
             // fallback to in-drawer flow
             try {
                 const raw = localStorage.getItem('user');
@@ -31,7 +31,7 @@ const CartDrawer = ({ isOpen, onClose, items = [], onUpdateQuantity, onClear }) 
                     const u = JSON.parse(raw);
                     setFullName(u.name || u.username || '');
                 }
-            } catch (e) {}
+            } catch { /* ignore */ }
             setStep('checkout');
         }
     };

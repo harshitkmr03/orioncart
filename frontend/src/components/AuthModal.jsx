@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { X, Mail, Lock, User, ArrowRight, ArrowLeft, KeyRound, CheckCircle2 } from 'lucide-react';
 import { authAPI } from '../services/api';
 
@@ -37,7 +37,12 @@ const AuthModal = ({ isOpen, onClose }) => {
     const googleBtnRef = useRef(null);
     const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
-    const handleGoogleCredentialResponse = async (response) => {
+    const resetMessages = useCallback(() => {
+        setStatusMessage(null);
+        setErrorMessage(null);
+    }, []);
+
+    const handleGoogleCredentialResponse = useCallback(async (response) => {
         if (!response?.credential) return;
         setLoading(true);
         resetMessages();
@@ -51,7 +56,7 @@ const AuthModal = ({ isOpen, onClose }) => {
             }
             try {
                 window.dispatchEvent(new CustomEvent('authChanged', { detail: { user: resp.user, token: resp.token } }));
-            } catch (e) {}
+            } catch { /* ignore */ }
             onClose();
         } catch (err) {
             console.error('Google login error', err);
@@ -59,7 +64,7 @@ const AuthModal = ({ isOpen, onClose }) => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [onClose, resetMessages]);
 
     useEffect(() => {
         if (!isOpen || mode === 'forgot-password' || !googleClientId) return;
@@ -97,7 +102,7 @@ const AuthModal = ({ isOpen, onClose }) => {
             if (intervalId) clearInterval(intervalId);
             clearTimeout(timeoutId);
         };
-    }, [isOpen, mode, googleClientId]);
+    }, [isOpen, mode, googleClientId, handleGoogleCredentialResponse]);
 
     const handleGoogleClick = () => {
         if (!googleClientId) {
@@ -112,11 +117,6 @@ const AuthModal = ({ isOpen, onClose }) => {
     };
 
     if (!isOpen) return null;
-
-    const resetMessages = () => {
-        setStatusMessage(null);
-        setErrorMessage(null);
-    };
 
     const handleLoginOrRegister = async (e) => {
         e.preventDefault();
@@ -134,7 +134,7 @@ const AuthModal = ({ isOpen, onClose }) => {
                 }
                 try {
                     window.dispatchEvent(new CustomEvent('authChanged', { detail: { user: resp.user, token: resp.token } }));
-                } catch (e) {}
+                } catch { /* ignore */ }
             } else {
                 const userData = {
                     email: formData.email,
@@ -158,8 +158,8 @@ const AuthModal = ({ isOpen, onClose }) => {
                     }
                     try {
                         window.dispatchEvent(new CustomEvent('authChanged', { detail: { user: resp.user || registeredUser, token: resp.token } }));
-                    } catch (e) {}
-                } catch (e) {
+                    } catch { /* ignore */ }
+                } catch {
                     setMode('login');
                     alert('Registration successful! Please log in with your credentials.');
                 }

@@ -1,6 +1,8 @@
 package com.orioncart.backend.controller;
 
 import com.orioncart.backend.dto.DeliverySlotOption;
+import com.orioncart.backend.dto.RestockSuggestionDTO;
+import com.orioncart.backend.dto.SellerAnalyticsTrendsDTO;
 import com.orioncart.backend.dto.SellerOverviewDTO;
 import com.orioncart.backend.model.Shop;
 import com.orioncart.backend.service.DeliveryService;
@@ -32,14 +34,13 @@ public class ShopController {
     @Autowired
     private SellerInsightsService sellerInsightsService;
 
-    /** Create a shop (no specific owner — admin use or legacy). */
+    /** Create a shop owned by the authenticated shopkeeper. */
     @PostMapping
     @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public Shop createShop(@RequestHeader(value = "X-Auth-Token", required = false) String token, @RequestBody Shop shop) {
-        if (token == null || token.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        return shopService.createShop(shop);
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        return shopService.createShopWithOwner(shop, callerId);
     }
 
     /** Create a new shop owned by the given user. A user may own multiple shops. */
@@ -48,8 +49,10 @@ public class ShopController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable("userId") Long userId,
             @RequestBody Shop shop) {
-        if (token == null || token.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        if (!callerId.equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only create shops for your own account");
         }
         return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED).body(shopService.createShopForOwner(shop, userId));
     }
@@ -59,9 +62,9 @@ public class ShopController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable("id") Long id,
             @RequestBody Shop updateData) {
-        if (token == null || token.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        shopService.verifyOwnership(id, callerId);
         try {
             return ResponseEntity.ok(shopService.updateShop(id, updateData));
         } catch (IllegalArgumentException ex) {
@@ -71,9 +74,9 @@ public class ShopController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteShop(@RequestHeader(value = "X-Auth-Token", required = false) String token, @PathVariable("id") Long id) {
-        if (token == null || token.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        shopService.verifyOwnership(id, callerId);
         shopService.deleteShop(id);
         return ResponseEntity.noContent().build();
     }
@@ -114,11 +117,38 @@ public class ShopController {
 
     @GetMapping("/{shopId}/analytics/overview")
     public SellerOverviewDTO getAnalyticsOverview(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable("shopId") Long shopId,
             @RequestParam(required = false) String date
     ) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        shopService.verifyOwnership(shopId, callerId);
         LocalDate targetDate = date == null || date.isBlank() ? LocalDate.now() : LocalDate.parse(date);
         return sellerInsightsService.getOverview(shopId, targetDate);
+    }
+
+    @GetMapping("/{shopId}/analytics/trends")
+    public SellerAnalyticsTrendsDTO getAnalyticsTrends(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable("shopId") Long shopId,
+            @RequestParam(defaultValue = "7") int days
+    ) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        shopService.verifyOwnership(shopId, callerId);
+        return sellerInsightsService.getTrends(shopId, days);
+    }
+
+    @GetMapping("/{shopId}/analytics/restock-suggestions")
+    public List<RestockSuggestionDTO> getRestockSuggestions(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable("shopId") Long shopId
+    ) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        shopService.verifyOwnership(shopId, callerId);
+        return sellerInsightsService.getRestockSuggestions(shopId);
     }
 
     /** Search shops by name (case-insensitive, partial match). */

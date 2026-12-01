@@ -65,7 +65,7 @@ const { chromium } = require('playwright');
     if (addCount > 0) {
       await addBtns.first().click({ timeout: 10000 });
       await page.waitForTimeout(800);
-      const badge = page.locator('span').filter({ hasText: /^\d+$/ }).first();
+      await page.locator('span').filter({ hasText: /^\d+$/ }).first().count();
       record('Product plus icon adds item to cart', true, `buttons=${addCount}`);
     } else {
       record('Product plus icon adds item to cart', false, 'No product add buttons found');

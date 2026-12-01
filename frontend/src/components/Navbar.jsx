@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Bell, ShoppingCart, User, Search, ArrowRight, MapPin, Menu, X } from 'lucide-react';
 import AuthModal from './AuthModal';
 import LocationModal from './LocationModal';
-import { notificationAPI } from '../services/api';
+import { notificationAPI, realtimeAPI } from '../services/api';
 
 const formatNotificationTime = (value) => {
     if (!value) {
@@ -48,7 +48,7 @@ const Navbar = ({ onCartClick, cartCount }) => {
             try {
                 const u = e?.detail?.user || JSON.parse(localStorage.getItem('user'));
                 setCurrentUser(u || null);
-            } catch (err) {
+            } catch {
                 setCurrentUser(null);
             }
         };
@@ -60,13 +60,27 @@ const Navbar = ({ onCartClick, cartCount }) => {
     }, []);
 
     useEffect(() => {
-        try {
-            const raw = localStorage.getItem('selectedLocation');
-            if (raw) {
-                const s = JSON.parse(raw);
-                if (s && s.displayName) setLocation(s.displayName);
+        const readStoredLocation = () => {
+            try {
+                const raw = localStorage.getItem('selectedLocation');
+                if (raw) {
+                    const s = JSON.parse(raw);
+                    if (s && s.displayName) setLocation(s.displayName);
+                }
+            } catch { /* ignore invalid stored location */ }
+        };
+
+        readStoredLocation();
+        const locationHandler = (event) => {
+            const nextDisplay = event?.detail?.displayName;
+            if (nextDisplay) {
+                setLocation(nextDisplay);
+            } else {
+                readStoredLocation();
             }
-        } catch (e) { }
+        };
+        window.addEventListener('locationChanged', locationHandler);
+        return () => window.removeEventListener('locationChanged', locationHandler);
     }, []);
 
     useEffect(() => {
@@ -99,10 +113,29 @@ const Navbar = ({ onCartClick, cartCount }) => {
 
         loadNotifications();
         const intervalId = window.setInterval(loadNotifications, 30000);
+        const unsubscribeRealtime = realtimeAPI.subscribe((eventType, payload) => {
+            if (cancelled) return;
+            if (eventType === 'notification' && payload && payload.id) {
+                setNotifications((prev) => {
+                    if (prev.some((n) => n.id === payload.id)) return prev;
+                    return [payload, ...prev];
+                });
+                setUnreadCount((prev) => prev + 1);
+            } else if (
+                eventType === 'order_status' ||
+                eventType === 'order_dispatched' ||
+                eventType === 'driver_location'
+            ) {
+                try {
+                    window.dispatchEvent(new CustomEvent('orderUpdated', { detail: { type: eventType, ...payload } }));
+                } catch { /* ignore */ }
+            }
+        });
 
         return () => {
             cancelled = true;
             window.clearInterval(intervalId);
+            unsubscribeRealtime();
         };
     }, [currentUser]);
 
@@ -114,7 +147,7 @@ const Navbar = ({ onCartClick, cartCount }) => {
         setUnreadCount(0);
         try {
             window.dispatchEvent(new CustomEvent('authChanged', { detail: { user: null, token: null } }));
-        } catch (e) { }
+        } catch { /* ignore event dispatch failure */ }
         navigate('/');
     };
 
@@ -133,7 +166,7 @@ const Navbar = ({ onCartClick, cartCount }) => {
                 )));
                 setUnreadCount((prev) => Math.max(0, prev - 1));
             }
-        } catch (e) { }
+        } catch { /* ignore notification read failure */ }
 
         setIsNotificationsOpen(false);
         if (notification.link) {
@@ -146,7 +179,7 @@ const Navbar = ({ onCartClick, cartCount }) => {
             await notificationAPI.markAllAsRead();
             setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
             setUnreadCount(0);
-        } catch (e) { }
+        } catch { /* ignore mark-all failure */ }
     };
 
 
@@ -202,6 +235,18 @@ const Navbar = ({ onCartClick, cartCount }) => {
                         {currentUser && (
                             <Link to="/account" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">
                                 My Account
+                            </Link>
+                        )}
+
+                        {(currentUser?.role === 'DRIVER' || currentUser?.role === 'ADMIN') && (
+                            <Link to="/driver" className="text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors">
+                                Driver Fleet
+                            </Link>
+                        )}
+
+                        {currentUser?.role === 'ADMIN' && (
+                            <Link to="/admin" className="text-sm font-medium text-emerald-700 hover:text-emerald-800 transition-colors">
+                                Admin
                             </Link>
                         )}
 
@@ -338,6 +383,12 @@ const Navbar = ({ onCartClick, cartCount }) => {
                             <Link to="/seller" className="font-medium p-2 hover:text-primary">Become a Seller</Link>
                             <Link to="/discover" className="font-medium p-2 hover:text-primary">Discover</Link>
                             {currentUser && <Link to="/account" className="font-medium p-2 hover:text-primary">My Account</Link>}
+                            {(currentUser?.role === 'DRIVER' || currentUser?.role === 'ADMIN') && (
+                                <Link to="/driver" className="font-medium p-2 text-indigo-600 hover:text-indigo-700">Driver Fleet</Link>
+                            )}
+                            {currentUser?.role === 'ADMIN' && (
+                                <Link to="/admin" className="font-medium p-2 text-emerald-700 hover:text-emerald-800">Admin</Link>
+                            )}
                             {currentUser && <div className="font-medium p-2 text-gray-600">Notifications: {unreadCount}</div>}
                             {currentUser ? (
                                 <button onClick={() => { handleLogout(); setIsMenuOpen(false); }} className="flex items-center gap-2 font-medium p-2 hover:text-primary">Logout</button>
@@ -363,7 +414,10 @@ const Navbar = ({ onCartClick, cartCount }) => {
                 isOpen={isLocationOpen}
                 onClose={() => setIsLocationOpen(false)}
                 onSelect={(loc) => {
-                    try { setLocation(loc.displayName); } catch (e) { }
+                    try {
+                        setLocation(loc.displayName);
+                        window.dispatchEvent(new CustomEvent('locationChanged', { detail: loc }));
+                    } catch { /* ignore */ }
                 }}
             />
         </>

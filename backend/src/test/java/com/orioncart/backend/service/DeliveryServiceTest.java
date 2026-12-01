@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -37,6 +38,33 @@ class DeliveryServiceTest {
 
         assertFalse(slots.isEmpty());
         assertTrue(slots.stream().allMatch(slot -> "PICKUP".equals(slot.fulfillmentType())));
+        assertTrue(slots.stream().allMatch(DeliverySlotOption::available));
+    }
+
+    @Test
+    void getPickupSlots_respectsShopHoursAndClosedStatus() {
+        Shop shop = createShop(2L, "Bakery", 22.7196, 75.8577);
+        shop.setOpenTime("10:00");
+        shop.setCloseTime("14:00");
+        shop.setIsOpen(false);
+        when(shopRepository.findById(2L)).thenReturn(Optional.of(shop));
+
+        List<DeliverySlotOption> slots = deliveryService.getPickupSlots(2L, LocalDate.now().plusDays(1));
+
+        assertEquals(2, slots.size());
+        assertEquals("10:00", slots.get(0).windowStart());
+        assertEquals("14:00", slots.get(1).windowEnd());
+        assertTrue(slots.stream().noneMatch(DeliverySlotOption::available));
+    }
+
+    @Test
+    void getScheduledSlots_marksFutureDateAvailableAndRespectsCutoffToday() {
+        List<DeliverySlotOption> tomorrow = deliveryService.getScheduledSlots(LocalDate.now().plusDays(1));
+        assertEquals(4, tomorrow.size());
+        assertTrue(tomorrow.stream().allMatch(DeliverySlotOption::available));
+
+        List<DeliverySlotOption> past = deliveryService.getScheduledSlots(LocalDate.now().minusDays(1));
+        assertEquals(4, past.size());
     }
 
     @Test

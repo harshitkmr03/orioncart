@@ -24,6 +24,17 @@ public class Shop {
     @Column(name = "image_url")
     private String image;
 
+    @Column(name = "open_time")
+    private String openTime = "09:00";
+
+    @Column(name = "close_time")
+    private String closeTime = "21:00";
+
+    @Column(name = "is_open")
+    private Boolean isOpen = Boolean.TRUE;
+
+    private Boolean verified = Boolean.TRUE;
+
     @ManyToOne
     @JoinColumn(name = "shopkeeper_id", nullable = true)
     @JsonIgnore
@@ -106,6 +117,38 @@ public class Shop {
 
     public void setImage(String image) {
         this.image = image;
+    }
+
+    public String getOpenTime() {
+        return openTime;
+    }
+
+    public void setOpenTime(String openTime) {
+        this.openTime = openTime;
+    }
+
+    public String getCloseTime() {
+        return closeTime;
+    }
+
+    public void setCloseTime(String closeTime) {
+        this.closeTime = closeTime;
+    }
+
+    public Boolean getIsOpen() {
+        return isOpen;
+    }
+
+    public void setIsOpen(Boolean isOpen) {
+        this.isOpen = isOpen;
+    }
+
+    public Boolean getVerified() {
+        return verified;
+    }
+
+    public void setVerified(Boolean verified) {
+        this.verified = verified;
     }
 
     @JsonProperty("rating")

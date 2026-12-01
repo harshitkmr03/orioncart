@@ -36,6 +36,16 @@ public class OrderMapper {
         dto.setCouponCode(order.getCouponCode());
         dto.setLoyaltyPointsRedeemed(order.getLoyaltyPointsRedeemed());
         dto.setNote(order.getNote());
+        dto.setPaymentMethod(order.getPaymentMethod());
+        dto.setPaymentStatus(order.getPaymentStatus());
+        dto.setAwbNumber(order.getAwbNumber());
+        dto.setTrackingUrl(order.getTrackingUrl());
+        dto.setDriverId(order.getDriverId());
+        dto.setDriverName(order.getDriverName());
+        dto.setDriverPhone(order.getDriverPhone());
+        dto.setDriverLatitude(order.getDriverLatitude());
+        dto.setDriverLongitude(order.getDriverLongitude());
+        dto.setDispatchedAt(order.getDispatchedAt());
         dto.setStatus(order.getStatus() != null ? order.getStatus().name() : null);
 
         List<OrderItem> items = order.getItems();

@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Clock, Loader2, MapPin, MessageSquarePlus, Search, Star } from 'lucide-react';
+import { BadgeCheck, Clock, Loader2, MapPin, MessageSquarePlus, Search, Star } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
 import Seo from '../components/Seo';
 import { api } from '../api';
-import { reviewAPI, shopAPI, wishlistAPI } from '../services/api';
+import { productAPI, reviewAPI, shopAPI, wishlistAPI } from '../services/api';
 
 const ReviewComposer = ({ products, reviewForm, setReviewForm, onSubmit, submittingReview, isSignedIn }) => (
     <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
@@ -98,6 +98,9 @@ const ShopDetails = ({ onAddToCart }) => {
     const [error, setError] = useState(null);
     const [productSearch, setProductSearch] = useState('');
     const [selectedCat, setSelectedCat] = useState('All');
+    const [inStockOnly, setInStockOnly] = useState(false);
+    const [sortBy, setSortBy] = useState('default');
+    const [recommendations, setRecommendations] = useState([]);
     const [reviewForm, setReviewForm] = useState({
         rating: '5',
         productId: '',
@@ -114,7 +117,7 @@ const ShopDetails = ({ onAddToCart }) => {
     })();
     const isSignedIn = Boolean(currentUser?.id && localStorage.getItem('authToken'));
 
-    const loadShopContext = async () => {
+    const loadShopContext = useCallback(async () => {
         setLoading(true);
         setReviewsLoading(true);
         setError(null);
@@ -139,11 +142,11 @@ const ShopDetails = ({ onAddToCart }) => {
             setLoading(false);
             setReviewsLoading(false);
         }
-    };
+    }, [id]);
 
     useEffect(() => {
         loadShopContext();
-    }, [id]);
+    }, [loadShopContext]);
 
     useEffect(() => {
         const loadWishlist = async () => {
@@ -180,18 +183,48 @@ const ShopDetails = ({ onAddToCart }) => {
         return () => window.removeEventListener('wishlistUpdated', syncHandler);
     }, []);
 
+    useEffect(() => {
+        if (!products || products.length === 0) {
+            setRecommendations([]);
+            return;
+        }
+        let cancelled = false;
+        productAPI.getRecommendations(products[0].id, 4)
+            .then((recs) => {
+                if (!cancelled) {
+                    const existingIds = new Set(products.map((p) => p.id));
+                    const filtered = (Array.isArray(recs) ? recs : []).filter((p) => !existingIds.has(p.id));
+                    setRecommendations(filtered.slice(0, 4));
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setRecommendations([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [products]);
+
     const categories = useMemo(() => {
         const cats = [...new Set(products.map((product) => product.category).filter(Boolean))];
         return ['All', ...cats];
     }, [products]);
 
-    const filteredProducts = useMemo(() => (
-        products.filter((product) => {
+    const filteredProducts = useMemo(() => {
+        const list = products.filter((product) => {
             const matchesCat = selectedCat === 'All' || product.category === selectedCat;
             const matchesSearch = !productSearch || product.name?.toLowerCase().includes(productSearch.toLowerCase());
-            return matchesCat && matchesSearch;
-        })
-    ), [products, selectedCat, productSearch]);
+            const matchesStock = !inStockOnly || (product.stockQuantity ?? product.stock_qty ?? 0) > 0;
+            return matchesCat && matchesSearch && matchesStock;
+        });
+        if (sortBy === 'price-low') {
+            return [...list].sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+        }
+        if (sortBy === 'price-high') {
+            return [...list].sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+        }
+        return list;
+    }, [products, selectedCat, productSearch, inStockOnly, sortBy]);
 
     const handleSubmitReview = async (event) => {
         event.preventDefault();
@@ -271,6 +304,16 @@ const ShopDetails = ({ onAddToCart }) => {
                 <div className="absolute inset-x-0 bottom-0 p-8 text-white">
                     <div className="flex flex-wrap items-center gap-3">
                         <span className="rounded-full bg-primary px-3 py-1 text-sm font-bold">{shop.category || 'Local Shop'}</span>
+                        {shop.verified && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/90 px-3 py-1 text-sm font-semibold text-white">
+                                <BadgeCheck className="h-4 w-4" />
+                                Verified Store
+                            </span>
+                        )}
+                        <span className={`rounded-full px-3 py-1 text-sm font-semibold ${shop.isOpen === false ? 'bg-red-500/90 text-white' : 'bg-emerald-500/90 text-white'}`}>
+                            {shop.isOpen === false ? 'Currently Closed' : 'Open Now'}
+                            {shop.openTime && shop.closeTime ? ` (${shop.openTime}–${shop.closeTime})` : ''}
+                        </span>
                         <span className="rounded-full bg-white/15 px-3 py-1 text-sm font-semibold backdrop-blur">
                             {reviewCount} reviews
                         </span>
@@ -363,7 +406,7 @@ const ShopDetails = ({ onAddToCart }) => {
                     <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
                 </div>
 
-                <div className="flex gap-2 overflow-x-auto pb-1 md:pb-0">
+                <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-1 md:pb-0">
                     {categories.map((category) => (
                         <button
                             key={category}
@@ -377,6 +420,26 @@ const ShopDetails = ({ onAddToCart }) => {
                             {category}
                         </button>
                     ))}
+                    <button
+                        type="button"
+                        onClick={() => setInStockOnly((v) => !v)}
+                        className={`rounded-lg border px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+                            inStockOnly
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
+                                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        }`}
+                    >
+                        In Stock Only
+                    </button>
+                    <select
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-primary"
+                    >
+                        <option value="default">Sort: Featured</option>
+                        <option value="price-low">Price: Low to High</option>
+                        <option value="price-high">Price: High to Low</option>
+                    </select>
                 </div>
             </div>
 
@@ -396,6 +459,23 @@ const ShopDetails = ({ onAddToCart }) => {
                         />
                     ))}
                 </div>
+            )}
+
+            {recommendations.length > 0 && (
+                <section className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                    <h2 className="mb-4 text-xl font-bold text-slate-900">Frequently Bought Together</h2>
+                    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+                        {recommendations.map((product) => (
+                            <ProductCard
+                                key={`rec-${product.id}`}
+                                product={product}
+                                onAddToCart={onAddToCart}
+                                isWishlisted={wishlistIds.includes(product.id)}
+                                onToggleWishlist={handleToggleWishlist}
+                            />
+                        ))}
+                    </div>
+                </section>
             )}
         </div>
     );

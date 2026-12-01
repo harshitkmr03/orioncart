@@ -25,6 +25,11 @@ public class RoleConverter implements AttributeConverter<User.Role, String> {
                 case "SHOPKEEPER":
                 case "SELLER":
                     return User.Role.SHOPKEEPER;
+                case "ADMIN":
+                    return User.Role.ADMIN;
+                case "DRIVER":
+                case "COURIER":
+                    return User.Role.DRIVER;
                 default:
                     return User.Role.valueOf(v);
             }

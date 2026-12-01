@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
     AlertCircle,
     Camera,
@@ -9,17 +9,34 @@ import {
     Gift,
     Heart,
     Loader2,
+    MapPin,
     MessageSquare,
     Package,
+    Plus,
+    RefreshCw,
+    RotateCcw,
     ShieldAlert,
     ShoppingBag,
     Sparkles,
     Star,
+    Trash2,
     Truck,
     X,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
-import { disputeAPI, loyaltyAPI, orderAPI, reviewAPI, wishlistAPI } from '../services/api';
+import { addressAPI, cartAPI, disputeAPI, loyaltyAPI, orderAPI, reviewAPI, wishlistAPI } from '../services/api';
+import {
+    buildReorderCartItems,
+    formatStatusLabel,
+    getOrderStepDescriptors,
+    getRealOrderStatus,
+    isOrderActiveForPolling,
+    isOrderCancellable,
+    isOrderDisputeEligible,
+    statusBadgeClass,
+} from '../utils/orderUtils';
+
+const DriverTrackingMap = lazy(() => import('../components/DriverTrackingMap'));
 
 const DISPUTE_REASONS = [
     'ITEM_NOT_DELIVERED',
@@ -31,9 +48,6 @@ const DISPUTE_REASONS = [
 
 /** 24-hour dispute window in milliseconds */
 const DISPUTE_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-/** Statuses that allow raising a dispute */
-const DISPUTE_ELIGIBLE_STATUSES = ['DELIVERED', 'COLLECTED', 'COMPLETED'];
 
 /**
  * Returns the deadline Date for raising a dispute.
@@ -82,87 +96,19 @@ const formatDateTime = (value) => {
     return Number.isNaN(parsed.getTime()) ? 'Recently' : parsed.toLocaleString();
 };
 
-const formatStatusLabel = (value) => (value || 'UNKNOWN')
-    .toLowerCase()
-    .split('_')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-
-// ─── Order status helpers ────────────────────────────────────────────────────
-
-/**
- * Returns the "effective" status of an order.
- * If the order is still PENDING / CONFIRMED but the scheduled slot time has
- * already passed, we optimistically treat it as DELIVERED / COLLECTED.
- */
-const getEffectiveStatus = (order) => {
-    const raw = (order.status || '').toUpperCase();
-    if (['DELIVERED', 'COLLECTED', 'COMPLETED'].includes(raw)) return raw;
-
-    // Parse scheduled time — try scheduleTime or scheduledSlot fields
-    const timeStr = order.scheduleTime || order.scheduledSlot || '';
-    if (timeStr) {
-        const scheduled = new Date(timeStr);
-        if (!Number.isNaN(scheduled.getTime()) && scheduled < new Date()) {
-            const isPickup =
-                (order.fulfillmentType || '').toUpperCase() === 'PICKUP' ||
-                (order.deliveryPartner || '').toLowerCase().includes('pickup');
-            return isPickup ? 'COLLECTED' : 'DELIVERED';
-        }
-    }
-    return raw;
+const STEP_ICON_MAP = {
+    bag: ShoppingBag,
+    check: CheckCircle2,
+    package: Package,
+    truck: Truck,
+    cancelled: X,
 };
 
-/**
- * Returns the 4-step pipeline for an order, adapted to pickup vs delivery.
- */
-const getOrderSteps = (order) => {
-    const isPickup =
-        (order.fulfillmentType || '').toUpperCase() === 'PICKUP' ||
-        (order.deliveryPartner || '').toLowerCase().includes('pickup');
-
-    const effective = getEffectiveStatus(order);
-
-    const statusRank = {
-        PENDING: 0,
-        CONFIRMED: 1,
-        PACKED: 2,
-        READY: 2,
-        OUT_FOR_DELIVERY: 2,
-        SHIPPED: 2,
-        DELIVERED: 3,
-        COLLECTED: 3,
-        COMPLETED: 3,
-    };
-    const rank = statusRank[effective] ?? 0;
-
-    if (isPickup) {
-        return [
-            { label: 'Order Placed', icon: ShoppingBag, done: rank >= 0 },
-            { label: 'Confirmed', icon: CheckCircle2, done: rank >= 1 },
-            { label: 'Being Packed', icon: Package, done: rank >= 2 },
-            { label: 'Collected', icon: CheckCircle2, done: rank >= 3 },
-        ];
-    }
-    return [
-        { label: 'Order Placed', icon: ShoppingBag, done: rank >= 0 },
-        { label: 'Confirmed', icon: CheckCircle2, done: rank >= 1 },
-        { label: 'Out for Delivery', icon: Truck, done: rank >= 2 },
-        { label: 'Delivered', icon: CheckCircle2, done: rank >= 3 },
-    ];
-};
-
-// ─── Status badge colour ──────────────────────────────────────────────────────
-const statusBadgeClass = (status) => {
-    const s = (status || '').toUpperCase();
-    if (['DELIVERED', 'COLLECTED', 'COMPLETED'].includes(s))
-        return 'bg-emerald-100 text-emerald-800';
-    if (s === 'PENDING') return 'bg-amber-100 text-amber-800';
-    if (s === 'CONFIRMED') return 'bg-blue-100 text-blue-800';
-    if (['OUT_FOR_DELIVERY', 'SHIPPED'].includes(s))
-        return 'bg-indigo-100 text-indigo-800';
-    return 'bg-slate-100 text-slate-800';
-};
+const getOrderSteps = (order) =>
+    getOrderStepDescriptors(order).map((step) => ({
+        ...step,
+        icon: STEP_ICON_MAP[step.iconKey] || ShoppingBag,
+    }));
 
 // ─── PDF Invoice generator ────────────────────────────────────────────────────
 const downloadInvoice = (order, userName) => {
@@ -205,7 +151,7 @@ const downloadInvoice = (order, userName) => {
     doc.setFont('helvetica', 'bold');
     doc.text('STATUS', W - margin - 50, y);
     doc.setFont('helvetica', 'normal');
-    doc.text(formatStatusLabel(getEffectiveStatus(order)), W - margin - 50, y + 6);
+    doc.text(formatStatusLabel(getRealOrderStatus(order)), W - margin - 50, y + 6);
     if (order.fulfillmentType) {
         doc.text(`Fulfillment: ${formatStatusLabel(order.fulfillmentType)}`, W - margin - 50, y + 12);
     }
@@ -294,21 +240,17 @@ const buildCartProduct = (wishlistItem) => ({
 // ─── Real-time dispute window countdown ──────────────────────────────────────
 const DisputeCountdown = ({ order }) => {
     const deadline = getDisputeDeadline(order);
-    const [remaining, setRemaining] = useState(
-        deadline ? deadline.getTime() - Date.now() : -1
-    );
+    const deadlineMs = deadline ? deadline.getTime() : null;
+    const [remaining, setRemaining] = useState(() => (deadlineMs ? deadlineMs - Date.now() : -1));
 
     useEffect(() => {
-        if (!deadline || remaining <= 0) return;
-        const id = setInterval(() => {
-            const diff = deadline.getTime() - Date.now();
-            setRemaining(diff);
-            if (diff <= 0) clearInterval(id);
-        }, 30_000); // update every 30 s
+        if (!deadlineMs) return;
+        const update = () => setRemaining(deadlineMs - Date.now());
+        const id = setInterval(update, 30_000);
         return () => clearInterval(id);
-    }, [deadline]);
+    }, [deadlineMs]);
 
-    if (!deadline || remaining <= 0) return null;
+    if (!deadlineMs || remaining <= 0) return null;
     const label = formatCountdown(remaining);
     if (!label) return null;
 
@@ -432,19 +374,12 @@ const DisputeModal = ({ order, onClose, onSubmit, submitting }) => {
         setEvidenceImages((prev) => prev.filter((_, i) => i !== index));
     };
 
-    useEffect(() => {
-        const uniqueShopIds = [...new Set((order?.items || []).map((item) => item.shopId).filter(Boolean))];
-        setForm((prev) => ({
-            ...prev,
-            shopId: uniqueShopIds.length === 1 ? String(uniqueShopIds[0]) : '',
-        }));
-    }, [order]);
-
     if (!order) {
         return null;
     }
 
     const shopIds = [...new Set((order.items || []).map((item) => item.shopId).filter(Boolean))];
+    const effectiveShopId = form.shopId || (shopIds.length === 1 ? String(shopIds[0]) : '');
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm">
@@ -464,7 +399,7 @@ const DisputeModal = ({ order, onClose, onSubmit, submitting }) => {
                         event.preventDefault();
                         onSubmit({
                             orderId: order.id,
-                            shopId: form.shopId ? Number(form.shopId) : null,
+                            shopId: effectiveShopId ? Number(effectiveShopId) : null,
                             reason: form.reason,
                             description: form.description,
                             evidenceImageUrls: evidenceImages,
@@ -580,8 +515,23 @@ export default function AccountPage() {
             return null;
         }
     });
+    const navigate = useNavigate();
     const [orders, setOrders] = useState([]);
     const [wishlist, setWishlist] = useState([]);
+    const [addresses, setAddresses] = useState([]);
+    const [showAddressForm, setShowAddressForm] = useState(false);
+    const [addressForm, setAddressForm] = useState({
+        label: 'Home',
+        fullName: '',
+        phone: '',
+        addressLine: '',
+        city: 'Indore',
+        state: 'MP',
+        zipCode: '',
+        isDefault: false,
+    });
+    const [savingAddress, setSavingAddress] = useState(false);
+    const [reorderingOrderId, setReorderingOrderId] = useState(null);
     const [loyaltyBalance, setLoyaltyBalance] = useState(null);
     const [transactions, setTransactions] = useState([]);
     const [referrals, setReferrals] = useState([]);
@@ -591,6 +541,8 @@ export default function AccountPage() {
     const [submittingDispute, setSubmittingDispute] = useState(false);
     const [activeReviewOrder, setActiveReviewOrder] = useState(null);
     const [submittingReview, setSubmittingReview] = useState(false);
+    const [cancellingOrderId, setCancellingOrderId] = useState(null);
+    const [refreshingOrders, setRefreshingOrders] = useState(false);
     const [reviewedOrderIds, setReviewedOrderIds] = useState(() => {
         try { return JSON.parse(localStorage.getItem('reviewedOrderIds') || '[]'); }
         catch { return []; }
@@ -620,7 +572,7 @@ export default function AccountPage() {
         return () => window.removeEventListener('authChanged', handler);
     }, []);
 
-    const loadData = async () => {
+    const loadData = useCallback(async () => {
         if (!currentUser?.id || !localStorage.getItem('authToken')) {
             setLoading(false);
             return;
@@ -628,13 +580,14 @@ export default function AccountPage() {
 
         try {
             setLoading(true);
-            const [ordersData, wishlistData, loyaltyData, txData, referralData, disputeData] = await Promise.all([
+            const [ordersData, wishlistData, loyaltyData, txData, referralData, disputeData, addressData] = await Promise.all([
                 orderAPI.getOrdersByUser(currentUser.id),
                 wishlistAPI.getMine(),
                 loyaltyAPI.getBalance(),
                 loyaltyAPI.getTransactions(),
                 loyaltyAPI.getReferralHistory(),
                 disputeAPI.getMine(),
+                addressAPI.list().catch(() => []),
             ]);
 
             setOrders(Array.isArray(ordersData) ? ordersData : []);
@@ -643,16 +596,168 @@ export default function AccountPage() {
             setTransactions(Array.isArray(txData) ? txData : []);
             setReferrals(Array.isArray(referralData) ? referralData : []);
             setDisputes(Array.isArray(disputeData) ? disputeData : []);
+            setAddresses(Array.isArray(addressData) ? addressData : []);
         } catch (error) {
             console.error('Failed to load account data', error);
         } finally {
             setLoading(false);
         }
-    };
+    }, [currentUser?.id]);
+
+    useEffect(() => {
+        const handleRealtimeOrder = (event) => {
+            const detail = event?.detail;
+            if (!detail?.orderId) return;
+            setOrders((prev) => prev.map((order) => (
+                Number(order.id) === Number(detail.orderId)
+                    ? {
+                        ...order,
+                        status: detail.status || order.status,
+                        awbNumber: detail.awbNumber ?? order.awbNumber,
+                        driverName: detail.driverName ?? order.driverName,
+                        driverLatitude: detail.driverLatitude ?? order.driverLatitude,
+                        driverLongitude: detail.driverLongitude ?? order.driverLongitude,
+                    }
+                    : order
+            )));
+        };
+        window.addEventListener('orderUpdated', handleRealtimeOrder);
+        return () => window.removeEventListener('orderUpdated', handleRealtimeOrder);
+    }, []);
 
     useEffect(() => {
         loadData();
+    }, [loadData]);
+
+    const refreshOrders = useCallback(async () => {
+        if (!currentUser?.id || !localStorage.getItem('authToken')) return;
+        try {
+            setRefreshingOrders(true);
+            const [ordersData, loyaltyData] = await Promise.all([
+                orderAPI.getOrdersByUser(currentUser.id),
+                loyaltyAPI.getBalance(),
+            ]);
+            setOrders(Array.isArray(ordersData) ? ordersData : []);
+            setLoyaltyBalance(loyaltyData);
+        } catch (error) {
+            console.warn('Order refresh failed', error);
+        } finally {
+            setRefreshingOrders(false);
+        }
     }, [currentUser?.id]);
+
+    const hasActiveOrders = useMemo(
+        () => orders.some((order) => isOrderActiveForPolling(order)),
+        [orders]
+    );
+
+    useEffect(() => {
+        if (!currentUser?.id || !localStorage.getItem('authToken') || !hasActiveOrders) {
+            return;
+        }
+        const pollId = setInterval(() => {
+            refreshOrders();
+        }, 15_000);
+        return () => clearInterval(pollId);
+    }, [currentUser?.id, hasActiveOrders, refreshOrders]);
+
+    const handleCancelOrder = async (orderId) => {
+        if (!window.confirm(`Cancel Order #${orderId}? Any redeemed points and stock will be restored.`)) {
+            return;
+        }
+        try {
+            setCancellingOrderId(orderId);
+            const updated = await orderAPI.cancelOrder(orderId);
+            setOrders((prev) => prev.map((item) => (item.id === orderId ? updated : item)));
+            const [loyaltyData, txData] = await Promise.all([
+                loyaltyAPI.getBalance(),
+                loyaltyAPI.getTransactions(),
+            ]);
+            setLoyaltyBalance(loyaltyData);
+            setTransactions(Array.isArray(txData) ? txData : []);
+        } catch (error) {
+            alert(error.message || 'Failed to cancel order');
+        } finally {
+            setCancellingOrderId(null);
+        }
+    };
+
+    const handleReorder = async (order) => {
+        const mapped = buildReorderCartItems(order);
+        if (mapped.length === 0) return;
+        try {
+            setReorderingOrderId(order.id);
+            let existing = [];
+            try { existing = JSON.parse(localStorage.getItem('cart') || '[]'); } catch { existing = []; }
+            const nextCart = Array.isArray(existing) ? [...existing] : [];
+
+            for (const entry of mapped) {
+                const idx = nextCart.findIndex((c) => Number(c.id) === Number(entry.id));
+                if (idx >= 0) {
+                    nextCart[idx] = { ...nextCart[idx], quantity: Number(nextCart[idx].quantity || 1) + entry.quantity };
+                } else {
+                    nextCart.push(entry);
+                }
+                if (localStorage.getItem('authToken')) {
+                    try {
+                        await cartAPI.addItem({
+                            productId: entry.productId,
+                            shopId: entry.shopId,
+                            quantity: entry.quantity,
+                            price: entry.price,
+                        });
+                    } catch { /* fallback to local sync */ }
+                }
+            }
+            localStorage.setItem('cart', JSON.stringify(nextCart));
+            window.dispatchEvent(new CustomEvent('cartUpdated', { detail: { cart: nextCart } }));
+            navigate('/cart');
+        } finally {
+            setReorderingOrderId(null);
+        }
+    };
+
+    const handleCreateAddress = async (event) => {
+        event.preventDefault();
+        try {
+            setSavingAddress(true);
+            const created = await addressAPI.create(addressForm);
+            setAddresses((prev) => (created.isDefault ? [created, ...prev.map((a) => ({ ...a, isDefault: false }))] : [...prev, created]));
+            setShowAddressForm(false);
+            setAddressForm({
+                label: 'Home',
+                fullName: '',
+                phone: '',
+                addressLine: '',
+                city: 'Indore',
+                state: 'MP',
+                zipCode: '',
+                isDefault: false,
+            });
+        } catch (err) {
+            alert(err.message || 'Failed to save address');
+        } finally {
+            setSavingAddress(false);
+        }
+    };
+
+    const handleSetDefaultAddress = async (addressId) => {
+        try {
+            await addressAPI.setDefault(addressId);
+            setAddresses((prev) => prev.map((a) => ({ ...a, isDefault: a.id === addressId })));
+        } catch (err) {
+            alert(err.message || 'Failed to update default address');
+        }
+    };
+
+    const handleDeleteAddress = async (addressId) => {
+        try {
+            await addressAPI.remove(addressId);
+            setAddresses((prev) => prev.filter((a) => a.id !== addressId));
+        } catch (err) {
+            alert(err.message || 'Failed to delete address');
+        }
+    };
 
     const disputesByOrder = useMemo(() => {
         const map = new Map();
@@ -814,11 +919,20 @@ export default function AccountPage() {
                     <section className="grid gap-8 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.75fr)]">
                         <div className="space-y-8">
                             <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
-                                <div className="mb-5 flex items-center justify-between">
+                                <div className="mb-5 flex items-center justify-between gap-3">
                                     <div>
                                         <h2 className="text-2xl font-bold text-slate-900">Recent Orders</h2>
-                                        <p className="mt-1 text-sm text-slate-500">Track status, download invoices, and raise issues.</p>
+                                        <p className="mt-1 text-sm text-slate-500">Live status from the store, invoices, and order support.</p>
                                     </div>
+                                    <button
+                                        type="button"
+                                        onClick={refreshOrders}
+                                        disabled={refreshingOrders}
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                    >
+                                        <RefreshCw className={`h-3.5 w-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
+                                        Refresh
+                                    </button>
                                 </div>
 
                                 {orders.length === 0 ? (
@@ -827,9 +941,10 @@ export default function AccountPage() {
                                     <div className="space-y-5">
                                         {orders.map((order) => {
                                             const dispute = disputesByOrder.get(order.id);
-                                            const effectiveStatus = getEffectiveStatus(order);
+                                            const orderStatus = getRealOrderStatus(order);
                                             const steps = getOrderSteps(order);
-                                            const isDone = DISPUTE_ELIGIBLE_STATUSES.includes(effectiveStatus);
+                                            const isDone = isOrderDisputeEligible(order);
+                                            const cancellable = isOrderCancellable(order);
 
                                             return (
                                                 <div key={order.id} className="rounded-3xl border border-slate-200 bg-slate-50 p-5">
@@ -838,9 +953,14 @@ export default function AccountPage() {
                                                         <div className="min-w-0 flex-1">
                                                             <div className="flex flex-wrap items-center gap-2">
                                                                 <p className="text-lg font-bold text-slate-900">Order #{order.id}</p>
-                                                                <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(effectiveStatus)}`}>
-                                                                    {formatStatusLabel(effectiveStatus)}
+                                                                <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(orderStatus)}`}>
+                                                                    {formatStatusLabel(orderStatus)}
                                                                 </span>
+                                                                {order.paymentMethod && (
+                                                                    <span className="inline-flex rounded-full bg-slate-200/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                                        {order.paymentMethod} · {formatStatusLabel(order.paymentStatus || 'PENDING')}
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                             <p className="mt-1 text-xs text-slate-500">{formatDateTime(order.createdAt)}</p>
                                                             <p className="mt-2 text-sm text-slate-700 line-clamp-2">
@@ -864,11 +984,13 @@ export default function AccountPage() {
                                                                 <React.Fragment key={step.label}>
                                                                     <div className="flex flex-col items-center">
                                                                         <div className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors duration-300 ${
-                                                                            step.done
-                                                                                ? isDone && isLast
-                                                                                    ? 'bg-emerald-500 text-white'
-                                                                                    : 'bg-primary text-white'
-                                                                                : 'bg-slate-200 text-slate-400'
+                                                                            step.cancelled
+                                                                                ? 'bg-red-500 text-white'
+                                                                                : step.done
+                                                                                    ? isDone && isLast
+                                                                                        ? 'bg-emerald-500 text-white'
+                                                                                        : 'bg-primary text-white'
+                                                                                    : 'bg-slate-200 text-slate-400'
                                                                         }`}>
                                                                             <Icon className="h-4 w-4" />
                                                                         </div>
@@ -896,8 +1018,40 @@ export default function AccountPage() {
                                                         </p>
                                                     )}
 
+                                                    {(order.awbNumber || order.driverLatitude != null) && (
+                                                        <div className="mt-3 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-3 text-xs text-indigo-900">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <span className="font-semibold">
+                                                                    {order.awbNumber ? `Tracking AWB: ${order.awbNumber}` : 'Rider En Route'}
+                                                                </span>
+                                                                {order.driverName && (
+                                                                    <span>
+                                                                        Driver: {order.driverName}
+                                                                        {order.driverPhone ? ` (${order.driverPhone})` : ''}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {order.driverLatitude != null && order.driverLongitude != null && (
+                                                                <Suspense fallback={<p className="mt-2 text-xs text-slate-500">Loading rider map...</p>}>
+                                                                    <DriverTrackingMap order={order} />
+                                                                </Suspense>
+                                                            )}
+                                                        </div>
+                                                    )}
+
                                                     {/* Action buttons */}
                                                     <div className="mt-4 flex flex-wrap items-center gap-3">
+                                                        {/* Reorder */}
+                                                        <button
+                                                            type="button"
+                                                            disabled={reorderingOrderId === order.id || !order.items?.length}
+                                                            onClick={() => handleReorder(order)}
+                                                            className="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10 transition-colors disabled:opacity-60"
+                                                        >
+                                                            <RotateCcw className="h-4 w-4" />
+                                                            {reorderingOrderId === order.id ? 'Adding...' : 'Reorder'}
+                                                        </button>
+
                                                         {/* Download Invoice */}
                                                         <button
                                                             type="button"
@@ -907,6 +1061,19 @@ export default function AccountPage() {
                                                             <Download className="h-4 w-4" />
                                                             Invoice
                                                         </button>
+
+                                                        {/* Cancel Order (PENDING / CONFIRMED) */}
+                                                        {cancellable && (
+                                                            <button
+                                                                type="button"
+                                                                disabled={cancellingOrderId === order.id}
+                                                                onClick={() => handleCancelOrder(order.id)}
+                                                                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 transition-colors disabled:opacity-60"
+                                                            >
+                                                                <X className="h-4 w-4" />
+                                                                {cancellingOrderId === order.id ? 'Cancelling...' : 'Cancel Order'}
+                                                            </button>
+                                                        )}
 
                                                         {/* Write Review — only after delivery/collection, once per order */}
                                                         {isDone && !reviewedOrderIds.includes(order.id) && (
@@ -1086,10 +1253,149 @@ export default function AccountPage() {
                             </div>
                         </div>
                     </section>
+
+                    <section className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-xl font-bold text-slate-900">Saved Addresses</h2>
+                                <p className="mt-1 text-sm text-slate-500">Manage delivery addresses for 1-click checkout.</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowAddressForm((v) => !v)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90"
+                            >
+                                <Plus className="h-4 w-4" />
+                                {showAddressForm ? 'Close' : 'Add Address'}
+                            </button>
+                        </div>
+
+                        {showAddressForm && (
+                            <form onSubmit={handleCreateAddress} className="mb-6 grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-3">
+                                <input
+                                    type="text"
+                                    placeholder="Label (Home, Work)"
+                                    value={addressForm.label}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, label: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="Full Name"
+                                    value={addressForm.fullName}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, fullName: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <input
+                                    type="tel"
+                                    placeholder="Phone Number"
+                                    value={addressForm.phone}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, phone: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="Street / Landmark"
+                                    value={addressForm.addressLine}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, addressLine: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm md:col-span-2"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="PIN Code"
+                                    value={addressForm.zipCode}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, zipCode: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="City"
+                                    value={addressForm.city}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, city: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder="State"
+                                    value={addressForm.state}
+                                    onChange={(e) => setAddressForm((prev) => ({ ...prev, state: e.target.value }))}
+                                    required
+                                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                                />
+                                <label className="flex items-center gap-2 text-sm text-slate-700">
+                                    <input
+                                        type="checkbox"
+                                        checked={addressForm.isDefault}
+                                        onChange={(e) => setAddressForm((prev) => ({ ...prev, isDefault: e.target.checked }))}
+                                        className="h-4 w-4 accent-primary"
+                                    />
+                                    Set as default
+                                </label>
+                                <div className="md:col-span-3 flex justify-end">
+                                    <button
+                                        type="submit"
+                                        disabled={savingAddress}
+                                        className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                                    >
+                                        {savingAddress ? 'Saving...' : 'Save Address'}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+
+                        {addresses.length === 0 ? (
+                            <div className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-500">No saved addresses yet.</div>
+                        ) : (
+                            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                                {addresses.map((addr) => (
+                                    <div key={addr.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                                                <MapPin className="h-4 w-4 text-primary" />
+                                                {addr.label}
+                                            </span>
+                                            {addr.isDefault ? (
+                                                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                                    Default
+                                                </span>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSetDefaultAddress(addr.id)}
+                                                    className="text-xs font-semibold text-primary hover:underline"
+                                                >
+                                                    Make default
+                                                </button>
+                                            )}
+                                        </div>
+                                        <p className="mt-2 text-sm font-medium text-slate-800">{addr.fullName} • {addr.phone}</p>
+                                        <p className="mt-1 text-xs text-slate-600">
+                                            {addr.addressLine}, {addr.city}, {addr.state} {addr.zipCode}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteAddress(addr.id)}
+                                            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700"
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                            Remove
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </section>
                 </>
             )}
 
             <DisputeModal
+                key={activeDisputeOrder?.id || 'none'}
                 order={activeDisputeOrder}
                 onClose={() => setActiveDisputeOrder(null)}
                 onSubmit={handleSubmitDispute}

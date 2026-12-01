@@ -5,6 +5,8 @@ import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -15,13 +17,18 @@ import java.util.Optional;
 
 @Service
 public class AuthService {
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private final Key signingKey;
     private final long expirationMillis;
 
-    public AuthService(@Value("${jwt.secret}") String jwtSecret,
+    public AuthService(@Value("${jwt.secret:}") String jwtSecret,
                        @Value("${jwt.expiration:86400000}") long jwtExpiration) {
-        // Use secret bytes to create HMAC-SHA key
-        this.signingKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        if (jwtSecret == null || jwtSecret.isBlank() || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            log.warn("JWT_SECRET is missing or shorter than 32 bytes; generating an ephemeral HMAC-SHA256 key for this runtime. Set JWT_SECRET in production.");
+            this.signingKey = Keys.secretKeyFor(SignatureAlgorithm.HS256);
+        } else {
+            this.signingKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        }
         this.expirationMillis = jwtExpiration;
     }
 

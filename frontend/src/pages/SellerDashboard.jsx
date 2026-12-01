@@ -12,12 +12,14 @@ import {
     Star,
     Store,
     Trash2,
+    Truck,
     X,
 } from 'lucide-react';
 import { api } from '../api';
 import { orderAPI, productAPI, shopAPI } from '../services/api';
 import QuickStockControl from '../components/QuickStockControl';
 import BulkUpload from '../components/BulkUpload';
+import SellerOperationsPanels from '../components/SellerOperationsPanels';
 
 // Lazy-load the map so Leaflet CSS doesn't block the initial bundle
 const LocationPickerMap = lazy(() => import('../components/LocationPickerMap'));
@@ -27,6 +29,8 @@ const EMPTY_PRODUCT_FORM = {
     sku: '',
     category: '',
     price: '',
+    mrp: '',
+    unitLabel: '',
     stock: '',
     lowStockThreshold: '5',
     imageUrl: '',
@@ -44,6 +48,8 @@ const normalizeProductRecord = (product = {}) => {
         sku: product.sku || '',
         category: product.category || product.description || '',
         price: Number(product.price || 0),
+        mrp: product.mrp != null ? String(product.mrp) : '',
+        unitLabel: product.unitLabel || '',
         stock,
         lowStockThreshold,
         imageUrl: product.imageUrl || '',
@@ -92,12 +98,14 @@ const formatOrderDate = (value) => {
     return parsed.toLocaleString();
 };
 
-const ORDER_STATUS_OPTIONS = ['PENDING', 'CONFIRMED', 'READY', 'COMPLETED', 'CANCELLED'];
+const ORDER_STATUS_OPTIONS = ['PENDING', 'CONFIRMED', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED'];
 
 const ORDER_STATUS_TONES = {
     PENDING: 'bg-amber-100 text-amber-800',
     CONFIRMED: 'bg-blue-100 text-blue-800',
     READY: 'bg-violet-100 text-violet-800',
+    OUT_FOR_DELIVERY: 'bg-indigo-100 text-indigo-800',
+    DELIVERED: 'bg-emerald-100 text-emerald-800',
     COMPLETED: 'bg-green-100 text-green-800',
     CANCELLED: 'bg-red-100 text-red-800',
 };
@@ -238,17 +246,6 @@ const ProductModal = ({ isOpen, onClose, onSave, shopId, initialData, isSaving }
     const [form, setForm] = useState(initialData || EMPTY_PRODUCT_FORM);
     const [suggestions, setSuggestions] = useState([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
-
-    useEffect(() => {
-        if (!isOpen) {
-            setForm(initialData || EMPTY_PRODUCT_FORM);
-            setSuggestions([]);
-            setShowSuggestions(false);
-            return;
-        }
-
-        setForm(initialData || EMPTY_PRODUCT_FORM);
-    }, [initialData, isOpen]);
 
     const handleNameChange = async (event) => {
         const value = event.target.value;
@@ -407,6 +404,30 @@ const ProductModal = ({ isOpen, onClose, onSave, shopId, initialData, isSaving }
                         </div>
                     </div>
 
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div>
+                            <label className="mb-1 block text-sm font-medium text-gray-700">MRP (Rs., optional)</label>
+                            <input
+                                className="w-full rounded-lg border border-gray-300 px-4 py-2"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                placeholder="Shows % OFF when > Price"
+                                value={form.mrp}
+                                onChange={(event) => setForm((prev) => ({ ...prev, mrp: event.target.value }))}
+                            />
+                        </div>
+                        <div>
+                            <label className="mb-1 block text-sm font-medium text-gray-700">Unit Label (optional)</label>
+                            <input
+                                className="w-full rounded-lg border border-gray-300 px-4 py-2"
+                                placeholder="e.g. 1 kg, 500 ml, Pack of 6"
+                                value={form.unitLabel}
+                                onChange={(event) => setForm((prev) => ({ ...prev, unitLabel: event.target.value }))}
+                            />
+                        </div>
+                    </div>
+
                     <div>
                         <label className="mb-1 block text-sm font-medium text-gray-700">Image URL</label>
                         <input
@@ -492,6 +513,9 @@ const ShopForm = ({ userId, shop, onSaved, onClose }) => {
         description: shop?.description || '',
         latitude: shop?.latitude || null,
         longitude: shop?.longitude || null,
+        openTime: shop?.openTime || '09:00',
+        closeTime: shop?.closeTime || '21:00',
+        isOpen: shop?.isOpen !== false,
     });
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState('');
@@ -570,6 +594,9 @@ const ShopForm = ({ userId, shop, onSaved, onClose }) => {
             description: form.description.trim(),
             latitude: form.latitude,
             longitude: form.longitude,
+            openTime: form.openTime || '09:00',
+            closeTime: form.closeTime || '21:00',
+            isOpen: Boolean(form.isOpen),
         };
 
         try {
@@ -669,6 +696,39 @@ const ShopForm = ({ userId, shop, onSaved, onClose }) => {
                         value={form.description}
                         onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                     />
+                </div>
+
+                {/* ── Operating Hours & Status ── */}
+                <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                        <label className="mb-1 block text-sm font-semibold text-gray-700">Opens at</label>
+                        <input
+                            type="time"
+                            className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={form.openTime}
+                            onChange={(e) => setForm((p) => ({ ...p, openTime: e.target.value }))}
+                        />
+                    </div>
+                    <div>
+                        <label className="mb-1 block text-sm font-semibold text-gray-700">Closes at</label>
+                        <input
+                            type="time"
+                            className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={form.closeTime}
+                            onChange={(e) => setForm((p) => ({ ...p, closeTime: e.target.value }))}
+                        />
+                    </div>
+                    <div className="flex items-end pb-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-gray-700">
+                            <input
+                                type="checkbox"
+                                checked={Boolean(form.isOpen)}
+                                onChange={(e) => setForm((p) => ({ ...p, isOpen: e.target.checked }))}
+                                className="h-4 w-4 rounded border-gray-300 text-primary"
+                            />
+                            Shop Open
+                        </label>
+                    </div>
                 </div>
 
                 {/* ── Location section ── */}
@@ -877,8 +937,10 @@ const SellerDashboard = () => {
     const [editingProduct, setEditingProduct] = useState(null);
     const [saving, setSaving] = useState(false);
     const [updatingOrderId, setUpdatingOrderId] = useState(null);
+    const [dispatchingOrderId, setDispatchingOrderId] = useState(null);
     const [loadingSlipId, setLoadingSlipId] = useState(null);
     const [activeSlip, setActiveSlip] = useState(null);
+    const [activeTab, setActiveTab] = useState('operations');
 
     const currentUser = (() => {
         try {
@@ -890,7 +952,7 @@ const SellerDashboard = () => {
     const userId = currentUser?.id;
 
     // ── Data loaders for the active shop ────────────────────────────────────
-    const fetchProducts = async () => {
+    const fetchProducts = useCallback(async () => {
         if (!shop?.id) return;
         try {
             setLoading(true);
@@ -901,9 +963,9 @@ const SellerDashboard = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [shop?.id]);
 
-    const fetchOrders = async () => {
+    const fetchOrders = useCallback(async () => {
         if (!shop?.id) return;
         try {
             setOrdersLoading(true);
@@ -914,9 +976,9 @@ const SellerDashboard = () => {
         } finally {
             setOrdersLoading(false);
         }
-    };
+    }, [shop?.id]);
 
-    const fetchOverview = async () => {
+    const fetchOverview = useCallback(async () => {
         if (!shop?.id) return;
         try {
             setOverviewLoading(true);
@@ -927,7 +989,7 @@ const SellerDashboard = () => {
         } finally {
             setOverviewLoading(false);
         }
-    };
+    }, [shop?.id]);
 
     // ── Load all shops for this seller on mount ──────────────────────────────
     useEffect(() => {
@@ -961,7 +1023,7 @@ const SellerDashboard = () => {
         fetchProducts();
         fetchOrders();
         fetchOverview();
-    }, [shop?.id]);
+    }, [shop?.id, fetchProducts, fetchOrders, fetchOverview]);
 
     // ── Handlers ─────────────────────────────────────────────────────────────
     const handleShopSwitch = (selectedShop) => {
@@ -1082,6 +1144,28 @@ const SellerDashboard = () => {
             setLoadingSlipId(null);
         }
     };
+
+    const handleDispatchOrder = async (orderId) => {
+        try {
+            setDispatchingOrderId(orderId);
+            const updatedOrder = await orderAPI.dispatchOrder(orderId, { courierPartner: 'Orion Express' });
+            setOrders((prev) => prev.map((order) => (order.id === orderId ? updatedOrder : order)));
+            await fetchOverview();
+        } catch (error) {
+            alert(error.message || 'Failed to dispatch courier');
+        } finally {
+            setDispatchingOrderId(null);
+        }
+    };
+
+    useEffect(() => {
+        const handler = () => {
+            fetchOrders();
+            fetchOverview();
+        };
+        window.addEventListener('orderUpdated', handler);
+        return () => window.removeEventListener('orderUpdated', handler);
+    }, [fetchOrders, fetchOverview]);
 
     const openAddModal = () => { setEditingProduct(null); setModalOpen(true); };
     const openEditModal = (product) => {
@@ -1355,7 +1439,39 @@ const SellerDashboard = () => {
                 })}
             </div>
 
-            {lowStockProducts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+                {[
+                    { id: 'operations', label: 'Orders & Inventory' },
+                    { id: 'analytics', label: 'Analytics & Restock' },
+                    { id: 'coupons', label: 'Coupons' },
+                    { id: 'disputes', label: 'Disputes' },
+                ].map((tabItem) => (
+                    <button
+                        key={tabItem.id}
+                        type="button"
+                        onClick={() => setActiveTab(tabItem.id)}
+                        className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            activeTab === tabItem.id
+                                ? 'bg-slate-900 text-white shadow-sm'
+                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                    >
+                        {tabItem.label}
+                    </button>
+                ))}
+            </div>
+
+            <SellerOperationsPanels
+                shopId={shop.id}
+                activeTab={activeTab}
+                onInventoryChanged={async () => {
+                    await Promise.all([fetchProducts(), fetchOverview()]);
+                }}
+            />
+
+            {activeTab === 'operations' && (
+                <>
+                    {lowStockProducts.length > 0 && (
                 <div className="card">
                     <div>
                         <h2 className="text-xl font-bold text-gray-900">Low Stock Watchlist</h2>
@@ -1448,19 +1564,37 @@ const SellerDashboard = () => {
                                             </div>
                                         </td>
                                         <td className="px-6 py-4">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleOpenSlip(order.id)}
-                                                disabled={loadingSlipId === order.id}
-                                                className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
-                                            >
-                                                {loadingSlipId === order.id ? (
-                                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                                ) : (
-                                                    <FileText className="h-4 w-4" />
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenSlip(order.id)}
+                                                    disabled={loadingSlipId === order.id}
+                                                    className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                                                >
+                                                    {loadingSlipId === order.id ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                                    ) : (
+                                                        <FileText className="h-4 w-4" />
+                                                    )}
+                                                    View slip
+                                                </button>
+                                                {!order.awbNumber && ['PENDING', 'CONFIRMED', 'READY'].includes(order.status) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDispatchOrder(order.id)}
+                                                        disabled={dispatchingOrderId === order.id}
+                                                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                                                    >
+                                                        <Truck className="h-4 w-4" />
+                                                        {dispatchingOrderId === order.id ? 'Dispatching...' : 'Dispatch'}
+                                                    </button>
                                                 )}
-                                                View slip
-                                            </button>
+                                                {order.awbNumber && (
+                                                    <span className="inline-flex items-center rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                                                        {order.awbNumber}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -1577,10 +1711,13 @@ const SellerDashboard = () => {
                     </div>
                 )}
             </div>
+                </>
+            )}
 
             <OrderSlipModal slip={activeSlip} onClose={() => setActiveSlip(null)} />
 
             <ProductModal
+                key={`${modalOpen}-${editingProduct?.id || 'new'}`}
                 isOpen={modalOpen}
                 onClose={() => {
                     setModalOpen(false);

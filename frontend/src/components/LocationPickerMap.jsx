@@ -100,7 +100,7 @@ const GeoSearchBar = ({ onSelect }) => {
     const [status, setStatus]         = useState('idle'); // idle | loading | done | gps
     const [open, setOpen]             = useState(false);
     const [activeIdx, setActiveIdx]   = useState(-1);
-    const [address, setAddress]       = useState('');     // resolved address after selection
+    const [, setAddress]              = useState('');     // resolved address after selection
     const debouncedQuery              = useDebounced(query, 300);
     const wrapperRef                  = useRef(null);
     const inputRef                    = useRef(null);
@@ -117,19 +117,16 @@ const GeoSearchBar = ({ onSelect }) => {
     // Real-time search with Google Places + Photon fallback
     useEffect(() => {
         const q = debouncedQuery.trim();
-        if (q.length < 2) {
-            setResults([]);
-            setOpen(false);
-            setStatus('idle');
-            return;
-        }
+        if (q.length < 2) return;
         if (abortRef.current) abortRef.current.abort();
         abortRef.current = new AbortController();
-        setStatus('loading');
-        setActiveIdx(-1);
+        const signal = abortRef.current.signal;
 
-        searchPlaces(q, { abortSignal: abortRef.current.signal })
-            .then(data => {
+        (async () => {
+            setStatus('loading');
+            setActiveIdx(-1);
+            try {
+                const data = await searchPlaces(q, { abortSignal: signal });
                 const mapped = data.map(item => ({
                     lat: item.lat,
                     lon: item.lon,
@@ -142,8 +139,13 @@ const GeoSearchBar = ({ onSelect }) => {
                 setResults(mapped || []);
                 setOpen(true);
                 setStatus('done');
-            })
-            .catch(e => { if (e.name !== 'AbortError') { setResults([]); setStatus('done'); } });
+            } catch (e) {
+                if (e?.name !== 'AbortError') {
+                    setResults([]);
+                    setStatus('done');
+                }
+            }
+        })();
     }, [debouncedQuery]);
 
     // Keyboard navigation
@@ -237,7 +239,15 @@ const GeoSearchBar = ({ onSelect }) => {
                     type="text"
                     placeholder="Search area, street or landmark…"
                     value={query}
-                    onChange={e => setQuery(e.target.value)}
+                    onChange={e => {
+                        const val = e.target.value;
+                        setQuery(val);
+                        if (val.trim().length < 2) {
+                            setResults([]);
+                            setOpen(false);
+                            setStatus('idle');
+                        }
+                    }}
                     onFocus={() => results.length > 0 && setOpen(true)}
                     onKeyDown={handleKeyDown}
                     autoComplete="off"
@@ -398,19 +408,21 @@ const LocationPickerMap = ({ lat, lng, onChange }) => {
 
     // Reverse geocode whenever pin coordinates change
     useEffect(() => {
-        if (!hasPin) { setResolvedAddress(''); return; }
+        if (!hasPin) return;
         let cancelled = false;
-        setReverseLoading(true);
-        reverseGeocode(lat, lng)
-            .then(addr => {
+        (async () => {
+            setReverseLoading(true);
+            try {
+                const addr = await reverseGeocode(lat, lng);
                 if (!cancelled) {
                     setResolvedAddress(addr || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
                 }
-            })
-            .catch(() => {
+            } catch {
                 if (!cancelled) setResolvedAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-            })
-            .finally(() => { if (!cancelled) setReverseLoading(false); });
+            } finally {
+                if (!cancelled) setReverseLoading(false);
+            }
+        })();
         return () => { cancelled = true; };
     }, [lat, lng, hasPin]);
 

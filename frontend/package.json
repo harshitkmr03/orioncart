@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "echo 'No unit tests configured'"
+    "test": "node scripts/run-unit-tests.mjs"
   },
   "dependencies": {
     "jspdf": "^4.2.1",

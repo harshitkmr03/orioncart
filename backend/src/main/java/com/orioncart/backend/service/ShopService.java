@@ -3,8 +3,11 @@ package com.orioncart.backend.service;
 import com.orioncart.backend.model.Shop;
 import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.ShopRepository;
+import com.orioncart.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,9 +20,23 @@ public class ShopService {
     private ShopRepository shopRepository;
 
     @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
     private ReviewService reviewService;
 
     public Shop createShop(Shop shop) {
+        applyDefaultHours(shop);
+        return shopRepository.save(shop);
+    }
+
+    public Shop createShopWithOwner(Shop shop, Long ownerId) {
+        applyDefaultHours(shop);
+        if (ownerId != null && shop.getOwner() == null) {
+            User owner = userRepository.findById(ownerId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Owner not found"));
+            shop.setOwner(owner);
+        }
         return shopRepository.save(shop);
     }
 
@@ -58,10 +75,20 @@ public class ShopService {
     }
 
     public Shop createShopForOwner(Shop shop, Long ownerId) {
-        User owner = new User();
-        owner.setId(ownerId);
+        User owner = userRepository.findById(ownerId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Owner not found"));
+        applyDefaultHours(shop);
         shop.setOwner(owner);
         return shopRepository.save(shop);
+    }
+
+    public Shop verifyOwnership(Long shopId, Long userId) {
+        Shop shop = shopRepository.findById(shopId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shop not found"));
+        if (userId == null || shop.getOwner() == null || !userId.equals(shop.getOwner().getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this shop");
+        }
+        return shop;
     }
 
     public Shop updateShop(Long id, Shop updateData) {
@@ -73,8 +100,23 @@ public class ShopService {
             if (updateData.getLatitude() != null) shop.setLatitude(updateData.getLatitude());
             if (updateData.getLongitude() != null) shop.setLongitude(updateData.getLongitude());
             if (updateData.getImage() != null) shop.setImage(updateData.getImage());
+            if (updateData.getOpenTime() != null) shop.setOpenTime(updateData.getOpenTime());
+            if (updateData.getCloseTime() != null) shop.setCloseTime(updateData.getCloseTime());
+            if (updateData.getIsOpen() != null) shop.setIsOpen(updateData.getIsOpen());
             return shopRepository.save(shop);
         }).orElseThrow(() -> new IllegalArgumentException("Shop not found with id: " + id));
+    }
+
+    private void applyDefaultHours(Shop shop) {
+        if (shop.getOpenTime() == null || shop.getOpenTime().isBlank()) {
+            shop.setOpenTime("09:00");
+        }
+        if (shop.getCloseTime() == null || shop.getCloseTime().isBlank()) {
+            shop.setCloseTime("21:00");
+        }
+        if (shop.getIsOpen() == null) {
+            shop.setIsOpen(Boolean.TRUE);
+        }
     }
 
     public void deleteShop(Long id) {

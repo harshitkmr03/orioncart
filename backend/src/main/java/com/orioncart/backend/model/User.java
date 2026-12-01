@@ -38,7 +38,7 @@ public class User {
     private String referredByCode;
 
     public enum Role {
-        CUSTOMER, SHOPKEEPER;
+        CUSTOMER, SHOPKEEPER, ADMIN, DRIVER;
 
         @com.fasterxml.jackson.annotation.JsonCreator
         public static Role fromString(String key) {
@@ -52,6 +52,11 @@ public class User {
                 case "SHOPKEEPER":
                 case "SELLER":
                     return SHOPKEEPER;
+                case "ADMIN":
+                    return ADMIN;
+                case "DRIVER":
+                case "COURIER":
+                    return DRIVER;
                 default:
                     throw new IllegalArgumentException("Unknown role: " + key);
             }

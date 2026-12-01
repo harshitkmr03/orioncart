@@ -27,59 +27,39 @@ public class LoyaltyController {
     public ResponseEntity<?> previewRedemption(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @Valid @RequestBody LoyaltyRedemptionPreviewRequest request) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(loyaltyService.previewRedemption(userId, request)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @GetMapping("/loyalty/balance")
     public ResponseEntity<?> getBalance(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(loyaltyService.getBalance(userId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @GetMapping("/loyalty/transactions")
     public ResponseEntity<?> getTransactions(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(loyaltyService.getTransactions(userId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @GetMapping("/referrals/my-code")
     public ResponseEntity<?> getMyCode(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> {
                     var balance = loyaltyService.getBalance(userId);
                     return ResponseEntity.ok(Map.of("referralCode", balance.referralCode(), "tier", balance.tier()));
                 })
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @GetMapping("/referrals/history")
     public ResponseEntity<?> getReferralHistory(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(loyaltyService.getReferralHistory(userId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 }

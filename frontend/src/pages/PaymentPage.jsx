@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CreditCard, Lock, Smartphone, Store, Truck, Wallet, Zap } from 'lucide-react';
+import { ArrowLeft, CreditCard, Lock, ShieldCheck, Smartphone, Store, Truck, Wallet, Zap } from 'lucide-react';
 import { paymentAPI } from '../services/api';
+import { groupItemsByShop, validateCardLuhn, validateUpiId } from '../utils/orderUtils';
 
 const composeAddress = (shippingInfo) => {
     const parts = [shippingInfo.address, shippingInfo.city, shippingInfo.state, shippingInfo.zipCode]
@@ -36,6 +37,12 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
     );
     const [cardData, setCardData] = useState({ cardNumber: '', expiry: '', cvv: '' });
     const [upiId, setUpiId] = useState('');
+    const [paymentError, setPaymentError] = useState('');
+    const [razorpaySession, setRazorpaySession] = useState(null);
+    const [authorizingRazorpay, setAuthorizingRazorpay] = useState(false);
+
+    const shopGroups = useMemo(() => groupItemsByShop(cartItems), [cartItems]);
+    const isMultiShop = Boolean(checkoutState.isMultiShop) || shopGroups.length > 1;
 
     const fulfillmentType = checkoutState.fulfillmentType || 'SCHEDULED';
     const isPickup = fulfillmentType === 'PICKUP';
@@ -102,6 +109,7 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
 
     const handlePayment = async (event) => {
         event.preventDefault();
+        setPaymentError('');
 
         if (!cartReady) return;
 
@@ -111,13 +119,19 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
             return;
         }
 
-        if (paymentMethod === 'card' && (!cardData.cardNumber || !cardData.expiry || !cardData.cvv)) {
-            alert('Please fill in all card details');
-            return;
+        if (paymentMethod === 'card') {
+            if (!cardData.cardNumber || !cardData.expiry || !cardData.cvv) {
+                setPaymentError('Please fill in all card details.');
+                return;
+            }
+            if (!validateCardLuhn(cardData.cardNumber)) {
+                setPaymentError('Please enter a valid card number.');
+                return;
+            }
         }
 
-        if (paymentMethod === 'upi' && !upiId.trim()) {
-            alert('Please enter a UPI ID');
+        if (paymentMethod === 'upi' && !validateUpiId(upiId)) {
+            setPaymentError('Please enter a valid UPI ID (e.g. name@bank).');
             return;
         }
 
@@ -156,8 +170,30 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                 status: 'PENDING',
             };
 
+            if (paymentMethod === 'razorpay') {
+                const rzpOrder = await paymentAPI.createRazorpayOrder(orderData);
+                setRazorpaySession({ orderData, rzpOrder });
+                setProcessingPayment(false);
+                return;
+            }
+
             let response;
-            if (paymentMethod === 'card') {
+            if (isMultiShop) {
+                const [expMonth, expYear] = (cardData.expiry || '').split('/').map((value) => value && value.trim());
+                response = await paymentAPI.splitCheckout({
+                    paymentMethod: paymentMethod.toUpperCase(),
+                    ...(paymentMethod === 'card'
+                        ? {
+                            cardNumber: (cardData.cardNumber || '').replace(/\s+/g, ''),
+                            expiryMonth: expMonth ? parseInt(expMonth, 10) : null,
+                            expiryYear: expYear ? (expYear.length === 2 ? 2000 + parseInt(expYear, 10) : parseInt(expYear, 10)) : null,
+                            cvv: cardData.cvv,
+                        }
+                        : {}),
+                    ...(paymentMethod === 'upi' ? { upiId: upiId.trim(), transactionId: `TXN-${Date.now()}` } : {}),
+                    order: orderData,
+                });
+            } else if (paymentMethod === 'card') {
                 const [expMonth, expYear] = (cardData.expiry || '').split('/').map((value) => value && value.trim());
                 response = await paymentAPI.charge({
                     cardNumber: (cardData.cardNumber || '').replace(/\s+/g, ''),
@@ -187,7 +223,9 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
 
             navigate('/order-success', {
                 state: {
-                    orderId: response?.id,
+                    orderId: response?.primaryOrderId || response?.id,
+                    splitOrders: response?.orders || null,
+                    splitCount: response?.splitCount || 1,
                     fulfillmentType,
                     scheduledSlot: checkoutState.scheduledSlot || '',
                     shopName: checkoutState.primaryShopName || '',
@@ -195,9 +233,44 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
             });
         } catch (error) {
             console.error('Payment failed', error);
-            alert(`Payment failed: ${error.message || 'Please try again.'}`);
+            setPaymentError(error.message || 'Payment failed. Please try again.');
         } finally {
             setProcessingPayment(false);
+        }
+    };
+
+    const handleCompleteRazorpaySandbox = async () => {
+        if (!razorpaySession?.rzpOrder?.razorpayOrderId) return;
+        try {
+            setAuthorizingRazorpay(true);
+            setPaymentError('');
+            const auth = await paymentAPI.authorizeSandboxRazorpay(razorpaySession.rzpOrder.razorpayOrderId);
+            const verified = await paymentAPI.verifyRazorpay({
+                razorpayOrderId: auth.razorpayOrderId,
+                razorpayPaymentId: auth.razorpayPaymentId,
+                razorpaySignature: auth.razorpaySignature,
+                order: razorpaySession.orderData,
+            });
+            setRazorpaySession(null);
+            localStorage.setItem('cart', JSON.stringify([]));
+            window.dispatchEvent(new CustomEvent('cartUpdated', { detail: { cart: [] } }));
+            if (typeof clearCart === 'function') {
+                clearCart();
+            }
+            navigate('/order-success', {
+                state: {
+                    orderId: verified?.primaryOrderId || verified?.id,
+                    splitOrders: verified?.orders || null,
+                    splitCount: verified?.splitCount || 1,
+                    fulfillmentType,
+                    scheduledSlot: checkoutState.scheduledSlot || '',
+                    shopName: checkoutState.primaryShopName || '',
+                },
+            });
+        } catch (err) {
+            setPaymentError(err.message || 'Razorpay verification failed.');
+        } finally {
+            setAuthorizingRazorpay(false);
         }
     };
 
@@ -241,6 +314,7 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                                 {[
                                     { value: 'card', label: 'Credit / Debit Card', Icon: CreditCard },
                                     { value: 'upi', label: 'UPI / Net Banking', Icon: Smartphone },
+                                    { value: 'razorpay', label: 'Razorpay Checkout (Cards / UPI / Wallets)', Icon: ShieldCheck },
                                     { value: 'cod', label: 'Cash on Delivery', Icon: Wallet },
                                 ].map((method) => (
                                     <label
@@ -341,6 +415,19 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                             </div>
                         )}
 
+                        {paymentMethod === 'razorpay' && (
+                            <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/70 p-6 shadow-sm">
+                                <div className="flex items-center gap-2 text-indigo-900">
+                                    <ShieldCheck size={20} className="text-indigo-600" />
+                                    <h3 className="font-semibold">Razorpay HMAC-SHA256 Verified Gateway</h3>
+                                </div>
+                                <p className="text-sm text-indigo-800">
+                                    Clicking Pay will initialize a Razorpay order and verify the signed authorization token before confirming{' '}
+                                    {isMultiShop ? `all ${shopGroups.length} split shop orders` : 'your order'}.
+                                </p>
+                            </div>
+                        )}
+
                         <div className="rounded-lg bg-white p-6 shadow-sm">
                             <h3 className="mb-4 font-semibold text-gray-900">Order Contact</h3>
                             <div className="space-y-1 text-gray-700">
@@ -357,6 +444,12 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                                 <p className="text-xs text-green-800">Your payment information is encrypted and secure.</p>
                             </div>
                         </div>
+
+                        {paymentError && (
+                            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                                {paymentError}
+                            </div>
+                        )}
 
                         <div className="flex gap-4">
                             <button
@@ -453,6 +546,62 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                     </div>
                 </div>
             </div>
+
+            {razorpaySession && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+                    <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+                            <div className="flex items-center gap-2">
+                                <ShieldCheck className="text-indigo-600" size={22} />
+                                <div>
+                                    <h3 className="font-bold text-gray-900">Razorpay Checkout</h3>
+                                    <p className="text-xs text-gray-500">Order {razorpaySession.rzpOrder.razorpayOrderId}</p>
+                                </div>
+                            </div>
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                                {razorpaySession.rzpOrder.sandboxMode ? 'Sandbox' : 'Live'}
+                            </span>
+                        </div>
+
+                        <div className="my-5 space-y-3 rounded-xl bg-slate-50 p-4 text-sm">
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Payable Amount</span>
+                                <span className="font-bold text-gray-900">
+                                    Rs {Number(razorpaySession.rzpOrder.amountRupees ?? total).toFixed(2)}
+                                </span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Gateway Key</span>
+                                <span className="font-mono text-xs text-gray-700">{razorpaySession.rzpOrder.keyId}</span>
+                            </div>
+                            {isMultiShop && (
+                                <p className="text-xs font-medium text-indigo-700">
+                                    Includes automatic split across {shopGroups.length} stores.
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="flex gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setRazorpaySession(null)}
+                                disabled={authorizingRazorpay}
+                                className="flex-1 rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleCompleteRazorpaySandbox}
+                                disabled={authorizingRazorpay}
+                                className="flex-1 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                            >
+                                {authorizingRazorpay ? 'Verifying...' : 'Authorize & Pay'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

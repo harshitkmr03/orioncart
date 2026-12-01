@@ -69,11 +69,11 @@ public class AuthController {
     @PutMapping("/become-seller/{id}")
     public ResponseEntity<?> becomeSeller(@PathVariable("id") Long id,
                                           @RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(java.util.Collections.singletonMap("message", "Missing authentication token"));
-        }
         Optional<Long> callerIdOpt = authService.getUserIdForToken(token);
-        if (callerIdOpt.isEmpty() || !callerIdOpt.get().equals(id)) {
+        if (callerIdOpt.isEmpty()) {
+            return ResponseEntity.status(401).body(java.util.Collections.singletonMap("message", "Missing or invalid authentication token"));
+        }
+        if (!callerIdOpt.get().equals(id)) {
             return ResponseEntity.status(403).body(java.util.Collections.singletonMap("message", "Forbidden: token does not match target user"));
         }
 

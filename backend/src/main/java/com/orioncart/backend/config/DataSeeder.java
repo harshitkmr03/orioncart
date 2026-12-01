@@ -72,6 +72,28 @@ public class DataSeeder implements CommandLineRunner {
                 buyer.setPassword(encoder.encode("password"));
                 userRepository.save(buyer);
 
+                // Upsert admin
+                User admin = userRepository.findByEmail("admin").orElseGet(() -> {
+                        User u = new User();
+                        u.setEmail("admin");
+                        u.setName("Platform Admin");
+                        u.setRole(User.Role.ADMIN);
+                        return u;
+                });
+                admin.setPassword(encoder.encode("password"));
+                userRepository.save(admin);
+
+                // Upsert driver
+                User driver = userRepository.findByEmail("driver").orElseGet(() -> {
+                        User u = new User();
+                        u.setEmail("driver");
+                        u.setName("Orion Express Rider");
+                        u.setRole(User.Role.DRIVER);
+                        return u;
+                });
+                driver.setPassword(encoder.encode("password"));
+                userRepository.save(driver);
+
                 // Ensure at least one shop exists for demo purposes (backend model)
                 if (shopRepository.count() == 0) {
                         log.info("Seeding shops and products near the user's default location (Indore)...");
@@ -82,6 +104,7 @@ public class DataSeeder implements CommandLineRunner {
                         shop1.setCategory("Grocery");
                         shop1.setLatitude(22.7196);
                         shop1.setLongitude(75.8577);
+                        shop1.setOwner(seller);
                         shopRepository.save(shop1);
 
                         com.orioncart.backend.model.Product p1 = new com.orioncart.backend.model.Product();
@@ -104,6 +127,7 @@ public class DataSeeder implements CommandLineRunner {
                         shop2.setCategory("Pharmacy");
                         shop2.setLatitude(22.7210); // Slightly north
                         shop2.setLongitude(75.8590); // Slightly east
+                        shop2.setOwner(seller);
                         shopRepository.save(shop2);
 
                         com.orioncart.backend.model.Product p3 = new com.orioncart.backend.model.Product();
@@ -126,6 +150,7 @@ public class DataSeeder implements CommandLineRunner {
                         shop3.setCategory("Bakery");
                         shop3.setLatitude(22.7180); // Slightly south
                         shop3.setLongitude(75.8560); // Slightly west
+                        shop3.setOwner(seller);
                         shopRepository.save(shop3);
 
                         com.orioncart.backend.model.Product p5 = new com.orioncart.backend.model.Product();
@@ -139,10 +164,22 @@ public class DataSeeder implements CommandLineRunner {
                 }
 
                 // Make sure all UI categories have at least one shop for demo purposes
-                seedMissingCategory(shopRepository, productRepository, "Dairy", "Amul Milk Parlour", 22.7160, 75.8550, "Fresh Milk 1L", 60.0, "Butter 500g", 250.0);
-                seedMissingCategory(shopRepository, productRepository, "Fashion", "Trends Boutique", 22.7230, 75.8600, "Cotton T-Shirt", 499.0, "Denim Jeans", 1299.0);
-                seedMissingCategory(shopRepository, productRepository, "Electronics", "Electro World", 22.7250, 75.8520, "Wireless Mouse", 599.0, "Bluetooth Earbuds", 1499.0);
-                seedMissingCategory(shopRepository, productRepository, "General", "A to Z Store", 22.7140, 75.8590, "Notebook", 50.0, "Pen Set", 100.0);
+                seedMissingCategory(shopRepository, productRepository, seller, "Dairy", "Amul Milk Parlour", 22.7160, 75.8550, "Fresh Milk 1L", 60.0, "Butter 500g", 250.0);
+                seedMissingCategory(shopRepository, productRepository, seller, "Fashion", "Trends Boutique", 22.7230, 75.8600, "Cotton T-Shirt", 499.0, "Denim Jeans", 1299.0);
+                seedMissingCategory(shopRepository, productRepository, seller, "Electronics", "Electro World", 22.7250, 75.8520, "Wireless Mouse", 599.0, "Bluetooth Earbuds", 1499.0);
+                seedMissingCategory(shopRepository, productRepository, seller, "General", "A to Z Store", 22.7140, 75.8590, "Notebook", 50.0, "Pen Set", 100.0);
+
+                // Backfill unowned legacy shops in existing local databases so demo seller can manage them
+                List<com.orioncart.backend.model.Shop> unownedShops = shopRepository.findAll().stream()
+                        .filter(s -> s.getOwner() == null)
+                        .toList();
+                if (!unownedShops.isEmpty()) {
+                    for (com.orioncart.backend.model.Shop s : unownedShops) {
+                        s.setOwner(seller);
+                    }
+                    shopRepository.saveAll(unownedShops);
+                    log.info("Backfilled owner on {} legacy shop(s) to default seller.", unownedShops.size());
+                }
 
                 log.info("User & Shop seeding completed.");
         }
@@ -150,6 +187,7 @@ public class DataSeeder implements CommandLineRunner {
         private void seedMissingCategory(
                 com.orioncart.backend.repository.ShopRepository shopRepo,
                 com.orioncart.backend.repository.ProductRepository prodRepo,
+                User owner,
                 String category, String shopName, double lat, double lon,
                 String p1Name, double p1Price, String p2Name, double p2Price) {
 
@@ -164,6 +202,7 @@ public class DataSeeder implements CommandLineRunner {
                 shop.setCategory(category);
                 shop.setLatitude(lat);
                 shop.setLongitude(lon);
+                shop.setOwner(owner);
                 shopRepo.save(shop);
 
                 com.orioncart.backend.model.Product p1 = new com.orioncart.backend.model.Product();

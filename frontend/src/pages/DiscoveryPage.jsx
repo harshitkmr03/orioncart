@@ -4,7 +4,7 @@ import { Loader2, MapPin, Navigation, Search, Star, Store, X } from 'lucide-reac
 import ShopCard from '../components/ShopCard';
 import Seo from '../components/Seo';
 import RadiusSlider from '../components/ui/RadiusSlider';
-import { discoveryAPI, productAPI } from '../services/api';
+import { discoveryAPI, productAPI, recommendationAPI } from '../services/api';
 
 const DiscoveryMap = lazy(() => import('../components/DiscoveryMap'));
 
@@ -52,6 +52,7 @@ const DiscoveryPage = () => {
     const [loadingShops, setLoadingShops] = useState(false);
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [refreshingLocation, setRefreshingLocation] = useState(false);
+    const [recommendedProducts, setRecommendedProducts] = useState([]);
     const [error, setError] = useState('');
     const deferredQuery = useDeferredValue(searchQuery);
 
@@ -60,9 +61,26 @@ const DiscoveryPage = () => {
         [shops.length, showingAllShops]
     );
 
-    const resolveLocation = async () => {
+    const resolveLocation = async ({ preferStored = true } = {}) => {
         setRefreshingLocation(true);
         setError('');
+
+        if (preferStored) {
+            try {
+                const raw = localStorage.getItem('selectedLocation');
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    const lat = Number(parsed?.lat);
+                    const lon = Number(parsed?.lon);
+                    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                        setLocation({ lat, lon });
+                        setLocationLabel(parsed.displayName || 'Using selected location');
+                        setRefreshingLocation(false);
+                        return;
+                    }
+                }
+            } catch { /* fallback to GPS */ }
+        }
 
         try {
             const position = await new Promise((resolve) => {
@@ -94,7 +112,22 @@ const DiscoveryPage = () => {
     };
 
     useEffect(() => {
-        resolveLocation();
+        resolveLocation({ preferStored: true });
+        recommendationAPI.getGeneral(6)
+            .then((items) => setRecommendedProducts(Array.isArray(items) ? items : []))
+            .catch(() => setRecommendedProducts([]));
+
+        const handleLocationChanged = (event) => {
+            const detail = event?.detail;
+            const lat = Number(detail?.lat);
+            const lon = Number(detail?.lon);
+            if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                setLocation({ lat, lon });
+                setLocationLabel(detail.displayName || 'Selected location');
+            }
+        };
+        window.addEventListener('locationChanged', handleLocationChanged);
+        return () => window.removeEventListener('locationChanged', handleLocationChanged);
     }, []);
 
     useEffect(() => {
@@ -236,7 +269,7 @@ const DiscoveryPage = () => {
                         </div>
                         <button
                             type="button"
-                            onClick={resolveLocation}
+                            onClick={() => resolveLocation({ preferStored: false })}
                             disabled={refreshingLocation}
                             className="mt-4 rounded-full border border-white/15 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10 disabled:opacity-60"
                         >
@@ -471,6 +504,35 @@ const DiscoveryPage = () => {
                     </div>
                 )}
             </section>
+
+            {recommendedProducts.length > 0 && (
+                <section className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                    <div className="mb-4">
+                        <h2 className="text-xl font-bold text-slate-900">Recommended for you</h2>
+                        <p className="text-sm text-slate-500">Popular picks tailored from nearby stores and past orders.</p>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {recommendedProducts.map((product) => (
+                            <Link
+                                key={product.id}
+                                to={product.shop?.id ? `/shop/${product.shop.id}` : '/products'}
+                                className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 transition hover:border-primary/40 hover:bg-white"
+                            >
+                                <img
+                                    src={product.imageUrl || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=300'}
+                                    alt={product.name}
+                                    className="h-16 w-16 rounded-xl object-cover"
+                                />
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate font-semibold text-slate-900">{product.name}</p>
+                                    <p className="text-xs text-slate-500">{product.unitLabel || product.category || 'Local pickup'}</p>
+                                    <p className="mt-1 font-bold text-primary">₹{Number(product.price || 0).toFixed(2)}</p>
+                                </div>
+                            </Link>
+                        ))}
+                    </div>
+                </section>
+            )}
         </div>
     );
 };

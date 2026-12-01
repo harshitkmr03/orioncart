@@ -4,8 +4,10 @@ import com.orioncart.backend.dto.ProductBulkUploadError;
 import com.orioncart.backend.dto.ProductBulkUploadResult;
 import com.orioncart.backend.model.Shop;
 import com.orioncart.backend.model.Product;
+import com.orioncart.backend.model.StockAlertSubscription;
 import com.orioncart.backend.repository.ProductRepository;
 import com.orioncart.backend.repository.ShopRepository;
+import com.orioncart.backend.repository.StockAlertSubscriptionRepository;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -41,6 +43,9 @@ public class ProductService {
     @Autowired
     private NotificationService notificationService;
 
+    @Autowired
+    private StockAlertSubscriptionRepository stockAlertRepository;
+
     public Product addProduct(Product product) {
         validateProduct(product.getName(), product.getPrice(), product.getStockQuantity());
         product.setShop(resolveShop(product));
@@ -48,6 +53,8 @@ public class ProductService {
         product.setDescription(resolveDescription(product));
         product.setSku(normalizeSku(product.getSku()));
         product.setImageUrl(trimToNull(product.getImageUrl()));
+        product.setUnitLabel(trimToNull(product.getUnitLabel()));
+        product.setMrp(normalizeMrp(product.getMrp(), product.getPrice()));
         product.setLowStockThreshold(normalizeLowStockThreshold(product.getLowStockThreshold()));
         product.setLastStockUpdateAt(LocalDateTime.now());
         Product saved = productRepository.save(product);
@@ -75,6 +82,7 @@ public class ProductService {
         product.setLastStockUpdateAt(LocalDateTime.now());
         Product saved = productRepository.save(product);
         notificationService.notifyLowStockIfNeeded(saved, previousStock);
+        notifyRestockSubscribersIfNeeded(saved, previousStock);
         log.info("Stock updated for product id {}", saved.getId());
         return saved;
     }
@@ -91,6 +99,8 @@ public class ProductService {
         product.setStockQuantity(updated.getStockQuantity());
         product.setSku(normalizeSku(updated.getSku()));
         product.setImageUrl(trimToNull(updated.getImageUrl()));
+        product.setUnitLabel(trimToNull(updated.getUnitLabel()));
+        product.setMrp(normalizeMrp(updated.getMrp(), updated.getPrice()));
         product.setLowStockThreshold(normalizeLowStockThreshold(updated.getLowStockThreshold()));
         if (updated.getShop() != null && updated.getShop().getId() != null) {
             product.setShop(resolveShop(updated));
@@ -100,6 +110,7 @@ public class ProductService {
         }
         Product saved = productRepository.save(product);
         notificationService.notifyLowStockIfNeeded(saved, previousStock);
+        notifyRestockSubscribersIfNeeded(saved, previousStock);
         return saved;
     }
 
@@ -142,6 +153,8 @@ public class ProductService {
                     String category = trimToNull(readCell(record, "Category", "category"));
                     String description = trimToNull(readCell(record, "Description", "description"));
                     String imageUrl = trimToNull(readCell(record, "Image URL", "image_url", "imageUrl", "image"));
+                    String unitLabel = trimToNull(readCell(record, "Unit", "unit_label", "unitLabel", "packSize"));
+                    String mrpCell = trimToNull(readCell(record, "MRP", "mrp"));
                     String thresholdCell = trimToNull(readCell(record, "Low Stock Threshold", "low_stock_threshold", "lowStockThreshold"));
 
                     Product product = findExistingProductForUpload(shopId, sku).orElseGet(Product::new);
@@ -153,11 +166,14 @@ public class ProductService {
                     product.setDescription(description != null ? description : category);
                     product.setPrice(price);
                     product.setStockQuantity(quantity);
+                    product.setUnitLabel(unitLabel);
+                    product.setMrp(normalizeMrp(parseOptionalDouble(mrpCell), price));
                     product.setLowStockThreshold(normalizeLowStockThreshold(parseOptionalInteger(thresholdCell)));
                     product.setImageUrl(imageUrl);
                     product.setLastStockUpdateAt(LocalDateTime.now());
                     Product saved = productRepository.save(product);
                     notificationService.notifyLowStockIfNeeded(saved, previousStock);
+                    notifyRestockSubscribersIfNeeded(saved, previousStock);
                     successCount += 1;
                 } catch (IllegalArgumentException ex) {
                     errors.add(new ProductBulkUploadError(rowNumber, sku, ex.getMessage()));
@@ -186,6 +202,85 @@ public class ProductService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found");
         }
         productRepository.deleteById(productId);
+    }
+
+    public Product verifyProductOwnership(Long productId, Long ownerId) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        Shop shop = product.getShop();
+        if (ownerId == null || shop == null || shop.getOwner() == null || !ownerId.equals(shop.getOwner().getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this product's shop");
+        }
+        return product;
+    }
+
+    public boolean subscribeStockAlert(Long productId, Long userId) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        if (product.getStockQuantity() > 0) {
+            return false;
+        }
+        StockAlertSubscription sub = stockAlertRepository.findByProductIdAndUserId(productId, userId)
+                .orElseGet(StockAlertSubscription::new);
+        sub.setProductId(productId);
+        sub.setUserId(userId);
+        sub.setNotifiedAt(null);
+        if (sub.getCreatedAt() == null) {
+            sub.setCreatedAt(LocalDateTime.now());
+        }
+        stockAlertRepository.save(sub);
+        return true;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isSubscribedToStockAlert(Long productId, Long userId) {
+        return stockAlertRepository.findByProductIdAndUserId(productId, userId)
+                .map(sub -> sub.getNotifiedAt() == null)
+                .orElse(false);
+    }
+
+    private void notifyRestockSubscribersIfNeeded(Product saved, Integer previousStock) {
+        if (stockAlertRepository == null || saved == null || saved.getStockQuantity() <= 0) {
+            return;
+        }
+        if (previousStock != null && previousStock > 0) {
+            return;
+        }
+        List<StockAlertSubscription> waiting = stockAlertRepository.findByProductIdAndNotifiedAtIsNull(saved.getId());
+        if (waiting.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String shopLink = saved.getShop() != null ? "/shop/" + saved.getShop().getId() : "/products";
+        for (StockAlertSubscription sub : waiting) {
+            notificationService.createNotification(
+                    sub.getUserId(),
+                    NotificationService.TYPE_STOCK_RESTOCKED,
+                    "Back in stock: " + saved.getName(),
+                    "\"" + saved.getName() + "\" is available again (" + saved.getStockQuantity() + " in stock).",
+                    shopLink
+            );
+            sub.setNotifiedAt(now);
+        }
+        stockAlertRepository.saveAll(waiting);
+    }
+
+    private Double normalizeMrp(Double mrp, double price) {
+        if (mrp == null || mrp <= price) {
+            return null;
+        }
+        return mrp;
+    }
+
+    private Double parseOptionalDouble(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("MRP is invalid");
+        }
     }
 
     private void validateProduct(String name, double price, int stockQuantity) {

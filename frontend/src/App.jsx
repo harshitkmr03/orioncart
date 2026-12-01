@@ -14,6 +14,8 @@ import OrderSuccessPage from './pages/OrderSuccessPage';
 import CartPage from './pages/CartPage';
 import PaymentPage from './pages/PaymentPage';
 import AccountPage from './pages/AccountPage';
+import DriverDashboard from './pages/DriverDashboard';
+import AdminPage from './pages/AdminPage';
 import { cartAPI } from './services/api';
 
 // ----------------------------------------------------------------
@@ -334,6 +336,8 @@ function App() {
             <Route path="/order-success" element={<OrderSuccessPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/seller" element={<SellerDashboard />} />
+            <Route path="/driver" element={<DriverDashboard />} />
+            <Route path="/admin" element={<AdminPage />} />
             <Route path="/test" element={<TestConnection />} />
           </Routes>
         </main>

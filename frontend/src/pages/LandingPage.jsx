@@ -53,7 +53,6 @@ const LandingPage = () => {
     const shopsRef = React.useRef(null);
     const [shops, setShops] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [showFilter, setShowFilter] = useState(false);
 
@@ -76,7 +75,7 @@ const LandingPage = () => {
             } else {
                 setShops([]); // Handle empty result
             }
-        } catch (err) {
+        } catch {
             console.warn("Backend error, using mock data fallback");
             // Simple mock filtering
             if (category === 'All') {

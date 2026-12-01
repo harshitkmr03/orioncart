@@ -7,13 +7,8 @@ function TestConnection() {
     const [shops, setShops] = useState([]);
     const [error, setError] = useState(null);
 
-    useEffect(() => {
-        testConnection();
-    }, []);
-
     const testConnection = async () => {
         try {
-            setStatus('Fetching shops from Supabase via backend...');
             // prefer supabase-backed endpoint to verify integration
             const data = await supabaseApi.getShops();
             setShops(data);
@@ -33,6 +28,18 @@ function TestConnection() {
             }
         }
     };
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            if (!cancelled) {
+                await testConnection();
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     return (
         <div style={{ padding: '20px', fontFamily: 'Arial, sans-serif' }}>

@@ -57,6 +57,9 @@ export default function ProductList({ onAddToCart }) {
   const [sortBy, setSortBy] = useState('popular');
   const [priceRange, setPriceRange] = useState([0, 10000]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [onSaleOnly, setOnSaleOnly] = useState(false);
+  const [minRatingFour, setMinRatingFour] = useState(false);
 
   const categories = ['all', 'groceries', 'electronics', 'clothing', 'home', 'beauty'];
 
@@ -137,6 +140,21 @@ export default function ProductList({ onAddToCart }) {
     // Filter by price range
     filtered = filtered.filter(p => p.price >= priceRange[0] && p.price <= priceRange[1]);
 
+    if (inStockOnly) {
+      filtered = filtered.filter(p => (p.stockQuantity ?? p.stock_qty ?? 0) > 0);
+    }
+
+    if (onSaleOnly) {
+      filtered = filtered.filter(p => {
+        const mrp = p.mrp ?? p.originalPrice;
+        return mrp && Number(mrp) > Number(p.price || 0);
+      });
+    }
+
+    if (minRatingFour) {
+      filtered = filtered.filter(p => Number(p.rating ?? 4.5) >= 4);
+    }
+
     // Filter by search term
     if (searchTerm) {
       filtered = filtered.filter(p =>
@@ -164,7 +182,7 @@ export default function ProductList({ onAddToCart }) {
     }
 
     setFilteredProducts(filtered);
-  }, [products, selectedCategory, sortBy, priceRange, searchTerm]);
+  }, [products, selectedCategory, sortBy, priceRange, searchTerm, inStockOnly, onSaleOnly, minRatingFour]);
 
   const handleToggleWishlist = async (product) => {
     if (!localStorage.getItem('authToken')) {
@@ -272,15 +290,33 @@ export default function ProductList({ onAddToCart }) {
 
               {/* Quick Filters */}
               <div>
-                <h4 className="font-semibold text-gray-900 mb-2">Filters</h4>
-                <button className="block w-full text-left px-3 py-2 rounded hover:bg-gray-100 text-gray-700 mb-2">
-                  Free Shipping
+                <h4 className="font-semibold text-gray-900 mb-2">Quick Filters</h4>
+                <button
+                  type="button"
+                  onClick={() => setInStockOnly((v) => !v)}
+                  className={`block w-full text-left px-3 py-2 rounded mb-2 text-sm font-medium transition ${
+                    inStockOnly ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'hover:bg-gray-100 text-gray-700'
+                  }`}
+                >
+                  {inStockOnly ? '✓ In Stock Only' : 'In Stock Only'}
                 </button>
-                <button className="block w-full text-left px-3 py-2 rounded hover:bg-gray-100 text-gray-700 mb-2">
-                  Top Rated
+                <button
+                  type="button"
+                  onClick={() => setMinRatingFour((v) => !v)}
+                  className={`block w-full text-left px-3 py-2 rounded mb-2 text-sm font-medium transition ${
+                    minRatingFour ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'hover:bg-gray-100 text-gray-700'
+                  }`}
+                >
+                  {minRatingFour ? '✓ Top Rated (4★+)' : 'Top Rated (4★+)'}
                 </button>
-                <button className="block w-full text-left px-3 py-2 rounded hover:bg-gray-100 text-gray-700">
-                  On Sale
+                <button
+                  type="button"
+                  onClick={() => setOnSaleOnly((v) => !v)}
+                  className={`block w-full text-left px-3 py-2 rounded text-sm font-medium transition ${
+                    onSaleOnly ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'hover:bg-gray-100 text-gray-700'
+                  }`}
+                >
+                  {onSaleOnly ? '✓ On Sale / Discounted' : 'On Sale / Discounted'}
                 </button>
               </div>
             </div>

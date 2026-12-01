@@ -61,6 +61,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return bearerToken.substring(7).trim();
         }
 
+        if (request.getRequestURI() != null && request.getRequestURI().startsWith("/api/realtime/")) {
+            String queryToken = request.getParameter("token");
+            if (StringUtils.hasText(queryToken)) {
+                return queryToken.trim();
+            }
+        }
+
         return null;
     }
 }

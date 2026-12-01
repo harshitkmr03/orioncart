@@ -23,13 +23,9 @@ public class WishlistController {
 
     @GetMapping
     public ResponseEntity<?> getWishlist(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(wishlistService.getWishlist(userId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @PostMapping("/{productId}")
@@ -37,13 +33,9 @@ public class WishlistController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable Long productId
     ) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(wishlistService.addToWishlist(userId, productId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @DeleteMapping("/{productId}")
@@ -51,13 +43,9 @@ public class WishlistController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable Long productId
     ) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(wishlistService.removeFromWishlist(userId, productId)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 }
 

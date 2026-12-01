@@ -21,16 +21,12 @@ public class NotificationController {
 
     @GetMapping
     public ResponseEntity<?> getNotifications(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(Map.of(
                         "items", notificationService.getNotifications(userId),
                         "unreadCount", notificationService.getUnreadCount(userId)
                 )))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @PutMapping("/{id}/read")
@@ -38,27 +34,19 @@ public class NotificationController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable Long id
     ) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> ResponseEntity.ok(notificationService.markAsRead(userId, id)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @PutMapping("/read-all")
     public ResponseEntity<?> markAllAsRead(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> {
                     notificationService.markAllAsRead(userId);
                     return ResponseEntity.ok(Map.of("message", "Notifications marked as read"));
                 })
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 }
 

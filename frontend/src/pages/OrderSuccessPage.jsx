@@ -4,7 +4,7 @@ import { CheckCircle, MapPin, Package, ShoppingBag, Truck } from 'lucide-react';
 
 const OrderSuccessPage = () => {
     const location = useLocation();
-    const { orderId, fulfillmentType, scheduledSlot, shopName } = location.state || {};
+    const { orderId, splitOrders, splitCount, fulfillmentType, scheduledSlot, shopName } = location.state || {};
 
     const isPickup = fulfillmentType === 'PICKUP';
 
@@ -37,7 +37,23 @@ const OrderSuccessPage = () => {
 
                 <div className="space-y-2">
                     <h1 className="text-3xl font-bold text-gray-900">Order Placed Successfully!</h1>
-                    <p className="text-gray-500">{orderId ? `Order #${orderId}` : 'Order confirmed'}</p>
+                    <p className="text-gray-500">
+                        {Array.isArray(splitOrders) && splitOrders.length > 1
+                            ? `Split into ${splitCount || splitOrders.length} shop orders`
+                            : orderId ? `Order #${orderId}` : 'Order confirmed'}
+                    </p>
+                    {Array.isArray(splitOrders) && splitOrders.length > 1 && (
+                        <div className="flex flex-wrap justify-center gap-2 pt-2">
+                            {splitOrders.map((sub) => (
+                                <span
+                                    key={sub.id}
+                                    className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800"
+                                >
+                                    #{sub.id} ({sub.shopName || 'Store'} • Rs {Number(sub.totalAmount || 0).toFixed(2)})
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 {/* ── PICKUP flow ── */}

@@ -11,7 +11,7 @@
  *  - Animated dropdown with highlighted matched text and type icons
  *  - Map view auto-pans on selection
  */
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, MapPin, Navigation } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -111,16 +111,27 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
 
     // Reset on open
     useEffect(() => {
-        if (!isOpen) { setMapReady(false); return; }
-        setQuery(''); setResults([]); setOpen(false); setActiveIdx(-1); setStatus('idle');
-        const stored = localStorage.getItem('selectedLocation');
-        if (stored) {
-            try {
-                const s = JSON.parse(stored);
-                if (s?.lat && s?.lon) { setPosition([s.lat, s.lon]); setAddress(s.displayName || ''); }
-            } catch {}
+        if (!isOpen) {
+            const id = setTimeout(() => setMapReady(false), 0);
+            return () => clearTimeout(id);
         }
-        const id = setTimeout(() => { setMapKey(k => k + 1); setMapReady(true); inputRef.current?.focus(); }, 50);
+        const id = setTimeout(() => {
+            setQuery('');
+            setResults([]);
+            setOpen(false);
+            setActiveIdx(-1);
+            setStatus('idle');
+            const stored = localStorage.getItem('selectedLocation');
+            if (stored) {
+                try {
+                    const s = JSON.parse(stored);
+                    if (s?.lat && s?.lon) { setPosition([s.lat, s.lon]); setAddress(s.displayName || ''); }
+                } catch { /* ignore invalid stored location */ }
+            }
+            setMapKey(k => k + 1);
+            setMapReady(true);
+            inputRef.current?.focus();
+        }, 50);
         return () => clearTimeout(id);
     }, [isOpen]);
 
@@ -138,13 +149,16 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
     // Real-time search with Google Places + Photon fallback
     useEffect(() => {
         const q = debouncedQuery.trim();
-        if (q.length < 2) { setResults([]); setOpen(false); setStatus('idle'); return; }
+        if (q.length < 2) return;
         if (abortRef.current) abortRef.current.abort();
         abortRef.current = new AbortController();
-        setStatus('loading'); setActiveIdx(-1);
+        const signal = abortRef.current.signal;
 
-        searchPlaces(q, { abortSignal: abortRef.current.signal })
-            .then(data => {
+        (async () => {
+            setStatus('loading');
+            setActiveIdx(-1);
+            try {
+                const data = await searchPlaces(q, { abortSignal: signal });
                 const mapped = data.map(item => ({
                     lat: item.lat,
                     lon: item.lon,
@@ -154,9 +168,16 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
                     type: item.source === 'google' ? 'google' : (item.type || 'place'),
                     source: item.source,
                 }));
-                setResults(mapped || []); setOpen(true); setStatus('idle');
-            })
-            .catch(e => { if (e.name !== 'AbortError') { setResults([]); setStatus('idle'); } });
+                setResults(mapped || []);
+                setOpen(true);
+                setStatus('idle');
+            } catch (e) {
+                if (e?.name !== 'AbortError') {
+                    setResults([]);
+                    setStatus('idle');
+                }
+            }
+        })();
     }, [debouncedQuery]);
 
     // Close dropdown on outside click
@@ -197,7 +218,7 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
     const handleConfirm = () => {
         if (!position) { alert('Please pick a location.'); return; }
         const payload = { displayName: address || `${position[0].toFixed(5)}, ${position[1].toFixed(5)}`, lat: position[0], lon: position[1] };
-        try { localStorage.setItem('selectedLocation', JSON.stringify(payload)); } catch {}
+        try { localStorage.setItem('selectedLocation', JSON.stringify(payload)); } catch { /* ignore storage failure */ }
         onSelect?.(payload);
         onClose();
     };
@@ -249,7 +270,15 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
                                 type="text"
                                 placeholder="Search address, area or pincode…"
                                 value={query}
-                                onChange={e => setQuery(e.target.value)}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setQuery(val);
+                                    if (val.trim().length < 2) {
+                                        setResults([]);
+                                        setOpen(false);
+                                        setStatus('idle');
+                                    }
+                                }}
                                 onFocus={() => results.length > 0 && setOpen(true)}
                                 onKeyDown={handleKeyDown}
                                 autoComplete="off"

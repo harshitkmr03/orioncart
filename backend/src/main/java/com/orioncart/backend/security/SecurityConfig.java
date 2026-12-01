@@ -68,17 +68,31 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
-                        // Public endpoints: auth, health, error
-                        .requestMatchers("/api/auth/**", "/api/health", "/error").permitAll()
-                        // Public catalog & discovery endpoints
+                        // Public endpoints: auth, health, error, payment webhooks
+                        .requestMatchers("/api/auth/**", "/api/health", "/error", "/api/payments/webhook").permitAll()
+                        // Analytics requires authenticated shop owner
+                        .requestMatchers(HttpMethod.GET, "/api/shops/*/analytics/**").hasRole("SHOPKEEPER")
+                        // Public catalog, discovery & recommendations endpoints
                         .requestMatchers(HttpMethod.GET, "/api/shops/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/products/*/notify-me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/master-products/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/discovery/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/reviews/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/coupons/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/coupons/validate").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/delivery/**").permitAll()
                         .requestMatchers("/api/supabase/**").permitAll()
+
+                        // Admin endpoints
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/disputes/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/coupons/admin/**").hasRole("ADMIN")
+
+                        // Driver / Fleet portal endpoints
+                        .requestMatchers("/api/driver/**").hasAnyRole("DRIVER", "SHOPKEEPER", "ADMIN")
+
+                        // Product notify-me alerts (any authenticated buyer)
+                        .requestMatchers(HttpMethod.POST, "/api/products/*/notify-me").authenticated()
 
                         // Shopkeeper role-protected endpoints
                         .requestMatchers(HttpMethod.POST, "/api/shops/**").hasRole("SHOPKEEPER")
@@ -87,6 +101,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/products/**").hasRole("SHOPKEEPER")
                         .requestMatchers(HttpMethod.PUT, "/api/products/**").hasRole("SHOPKEEPER")
                         .requestMatchers(HttpMethod.DELETE, "/api/products/**").hasRole("SHOPKEEPER")
+                        .requestMatchers("/api/coupons/shop/**").hasRole("SHOPKEEPER")
+                        .requestMatchers(HttpMethod.PUT, "/api/coupons/*/toggle").hasAnyRole("SHOPKEEPER", "ADMIN")
 
                         // Authenticated user endpoints
                         .requestMatchers("/api/cart/**").authenticated()
@@ -96,6 +112,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/notifications/**").authenticated()
                         .requestMatchers("/api/disputes/**").authenticated()
                         .requestMatchers("/api/payments/**").authenticated()
+                        .requestMatchers("/api/addresses/**").authenticated()
+                        .requestMatchers("/api/realtime/**").authenticated()
 
                         // Everything else requires authentication
                         .anyRequest().authenticated()

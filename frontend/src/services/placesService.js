@@ -226,7 +226,7 @@ export async function reverseGeocode(lat, lon) {
             });
             if (result) return result;
         }
-    } catch (err) {
+    } catch {
         // Fall through to Photon
     }
 
@@ -243,7 +243,7 @@ export async function reverseGeocode(lat, lon) {
                 return [...new Set(parts)].join(', ');
             }
         }
-    } catch {}
+    } catch { /* ignore reverse geocode fallback error */ }
 
     return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 }

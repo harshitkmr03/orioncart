@@ -1,147 +1,148 @@
-# 🛒 OrionCart — Hyper-Local E-Commerce Marketplace MVP
+# OrionCart — Hyper-Local Multi-Store Commerce Platform
 
 > **Connecting Neighborhood Shops Directly with Local Customers**
 
-OrionCart is a hyper-local e-commerce platform designed to digitize physical neighborhood stores. It enables customers to discover nearby shops within a 0–20 km radius, search products, choose flexible fulfillment options, and earn loyalty rewards.
+OrionCart is a full-stack hyper-local e-commerce marketplace built with **Spring Boot 3.2.3 (Java 21)** and **React 19 + Vite**. Customers discover nearby stores on an interactive Leaflet map, filter products with fuzzy search and live stock visibility, split multi-store carts into per-shop orders, pay via Card / UPI / COD / Razorpay verification, and track dispatched riders on a live GPS map powered by Server-Sent Events (SSE). Sellers, drivers, and platform admins each have dedicated operational portals.
 
 ---
 
-## ✨ Key Implemented Features
+## Implemented Capabilities
 
-### 🛒 Core Commerce & Marketplace
-* **📍 PostGIS Spatial Indexing & Discovery:** Ultra-fast geospatial proximity searches using PostgreSQL PostGIS `GEOGRAPHY(Point,4326)` with GiST indexes (`ST_DWithin`), paired with an automatic fallback to Spherical Law of Cosines for offline testing.
-* **🗺️ Interactive Discovery Map:** Visual Leaflet map on the shop discovery page (`DiscoveryMap.jsx`) with custom shop pins, interactive detail popups, and radius coverage overlays.
-* **🛒 Server-Side Cart Persistence:** Multi-device synchronized cart with database backing (`cart` and `cart_item` tables), pessimistic row locking, and seamless guest-to-authenticated cart merging on login.
-* **🎁 Coupon-Aware Loyalty Point Redemption:** Direct point redemption at checkout with a 20% cart total discount cap (1 point = ₹1), atomic debit on order placement, and idempotent point refunds on cancellation.
-* **🔍 Multi-Category & Keyword Search:** Real-time search across shops and products by name, SKU, or category.
-* **📦 CSV Product Bulk Upload:** Enables shopkeepers to quickly upload product catalogs via CSV (`POST /api/products/bulk-upload`) or download sample templates (`GET /api/products/csv-template`).
-* **🚚 3-Tier Fulfillment System:**
-  * **Self-Collect (Pickup):** Pick up directly from store with configurable 24/7 time slots (Free).
-  * **Scheduled Delivery:** Batched local route delivery with all-day delivery slots (Flat ₹15 fee).
-  * **Express Hyperlocal Delivery:** Fast store-to-door delivery with distance-tiered pricing (₹20 / ₹35 / ₹50).
+### Buyer Storefront & Checkout
+* **Geospatial Shop & Product Discovery:** PostgreSQL + PostGIS `GEOGRAPHY(Point,4326)` spatial queries (`ST_DWithin`) with automatic Haversine fallback for H2 local development, paired with an interactive Leaflet map (`DiscoveryMap.jsx`) and location sync across the Navbar, Discovery page, and Checkout.
+* **Fuzzy Search & Personalized Recommendations:** Levenshtein typo-tolerant search across nearby shops and products, co-occurrence **Frequently Bought Together** carousels on shop pages, and **Recommended for You** highlights on Discovery.
+* **Rich Catalog & Out-of-Stock Alerts:** Unit labels (e.g. `1 kg`, `500 ml`), MRP discount (`% OFF`) badges, **In Stock Only** / **Top Rated (4★+)** / **On Sale** / price sorting filters, shop open/closed operating hours + verified store badges, and **Notify Me** restock alert subscriptions (`POST /api/products/{id}/notify-me`).
+* **Server-Synced Multi-Shop Cart & Split Checkout:** Database-backed carts (`cart`, `cart_item`) with pessimistic row locking and guest-to-user merge on login. Multi-shop carts automatically split into individual per-shop orders (`POST /api/payments/split-checkout`) with per-order subtotals, coupons, loyalty points, and fulfillment pricing.
+* **3-Tier Fulfillment & Live Delivery Slots:**
+  * **Self-Collect (Pickup):** Free store pickup slots (`PICKUP`).
+  * **Scheduled Delivery:** Time-window scheduled delivery slots with cutoff enforcement (`SCHEDULED`).
+  * **Express Hyperlocal Delivery:** Distance-tiered express rider serviceability (`AGENT`).
+* **Saved Addresses, 1-Click Reorder & Invoices:** Customer address book (`GET/POST/PUT/DELETE /api/addresses`) with default selection and checkout quick-pick, **1-click Reorder**, downloadable **jsPDF** order invoices, order cancellation with automatic stock & loyalty point restoration, and 24-hour buyer dispute filing with image evidence.
+* **Payment Gateway & Reconciliation:** Persisted `Payment` and `PaymentWebhook` audit records for Card (Luhn + expiry validation), UPI, Cash on Delivery, and a **Razorpay-compatible checkout flow** (`/api/payments/razorpay/create-order`, `sandbox-authorize`, HMAC-SHA256 `verify`).
 
-### 🔐 Security, Authentication & Accounts
-* **🛡️ Spring Security 6 & Stateless JWT Filter Chain:** Enterprise-grade security architecture with `SecurityFilterChain`, `JwtAuthenticationFilter`, custom `AuthenticationEntryPoint` (401 JSON) and `AccessDeniedHandler` (403 JSON).
-* **🔑 Dual-Header Token Compatibility:** Seamlessly accepts standard `Authorization: Bearer <token>` and legacy `X-Auth-Token` headers.
-* **🌐 Google OAuth2 Authentication:** One-tap sign-in / sign-up via Google (`POST /api/auth/google`) with automatic user profile provisioning.
-* **📧 Email OTP Password Reset:** 6-digit time-sensitive verification code dispatched via Gmail SMTP (`POST /api/auth/forgot-password` and `POST /api/auth/reset-password`).
-* **🔒 Concurrency & Stock Locks:** Pessimistic write locks (`@Lock(LockModeType.PESSIMISTIC_WRITE)`) on inventory stock, carts, and loyalty debits.
+### Real-Time Updates, Courier Dispatch & Fleet Tracking
+* **Live SSE Event Stream:** Zero-dependency Spring `SseEmitter` push stream (`GET /api/realtime/stream`) delivering instant `notification`, `order_status`, `order_dispatched`, and `driver_location` events to authenticated Buyer, Seller, and Fleet sessions.
+* **Courier Dispatch & AWB Tracking:** Sellers dispatch ready orders (`POST /api/orders/{id}/dispatch`) to generate AWB tracking numbers (`AWB-...`) and transition orders to `OUT_FOR_DELIVERY`.
+* **Driver Fleet Portal (`/driver`) & Live Rider Map:** Dedicated driver workflow (`/api/driver/orders/*`) to claim deliveries, push GPS location steps, and mark orders delivered while buyers watch live rider markers update in `DriverTrackingMap.jsx` on `/account`.
+
+### Seller Operations, Admin Governance & Security
+* **Seller Dashboard (`/seller`):** Multi-tab workspace with **Orders & Inventory** (quick stock controls, CSV bulk import/template, MRP & unit label editing, printable slips, courier dispatch), **Analytics & Restock** (7-day / 30-day revenue trends, fulfillment mix, top products, 14-day sales velocity restock suggestions), **Store Coupons** creator/toggler, and **Dispute Resolution** with optional automated refund propagation.
+* **Admin Governance (`/admin`):** Platform KPIs overview, store verification approval/revocation (`PUT /api/admin/shops/{shopId}/verify`), platform-wide coupon management, and escalated dispute resolution.
+* **Security & Identity:** Stateless JWT authentication (`Authorization: Bearer <token>` and `X-Auth-Token` header compatibility, plus SSE `?token=` extraction), strict role-based access control (`CUSTOMER`, `SHOPKEEPER`, `DRIVER`, `ADMIN`), server-side resource ownership checks on shops/products/orders/disputes/addresses, Google OAuth2 sign-in, and Email OTP password reset.
 
 ---
 
-## 🛠️ Technology Stack
+## Technology Stack
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | React 19, Vite, Tailwind CSS, Leaflet Interactive Maps, Lucide Icons, Google OAuth API |
-| **Backend** | Java 21, Spring Boot 3.2.3, Spring Security 6, Spring Data JPA, Hibernate, JavaMailSender, Apache Commons CSV |
-| **Database** | PostgreSQL 16 (PostGIS extension enabled) / H2 in-memory database for offline unit tests |
-| **Database Migration** | Flyway (V1 through V22) |
-| **Security & Auth** | Spring Security 6, JJWT (HMAC-SHA256), BCrypt Password Hashing, Google Token Verifier |
-| **Testing** | JUnit 5 (Jupiter), Mockito, Spring Boot Test (`MockMvc`, `@DataJpaTest`), Playwright E2E |
+| **Frontend** | React 19, Vite 7, React Router 7, Tailwind CSS 3, Leaflet / React-Leaflet 5, Lucide Icons, jsPDF, ESLint 9 |
+| **Backend** | Java 21, Spring Boot 3.2.3, Spring Security 6, Spring Data JPA / Hibernate, Spring `SseEmitter`, JavaMailSender, Apache Commons CSV |
+| **Database** | PostgreSQL 16 + PostGIS (production) / File-backed or In-Memory H2 (local development & tests) |
+| **Migrations** | Flyway SQL migrations (`V1` through `V25`) |
+| **Security & Auth** | JJWT (HMAC-SHA256), BCrypt Password Hashing, Google ID Token Verifier |
+| **Testing** | JUnit 5, Mockito, Spring Boot `MockMvc`, `@DataJpaTest`, Node `node --test` unit suite |
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```text
-orioncart/
-├── backend/          # Spring Boot REST API (Java 21, Spring Security, Flyway, PostGIS)
+orioncart-main/
+├── backend/
 │   ├── src/main/java/com/orioncart/backend/
-│   │   ├── config/      # MailConfig, WebConfig, SupabaseConfig
-│   │   ├── controller/  # REST API Controllers (Auth, Cart, Discovery, Delivery, etc.)
-│   │   ├── model/       # JPA Entities (User, Shop, Product, Cart, Order, etc.)
-│   │   ├── repository/  # Spring Data JPA Repositories (with PostGIS native queries)
-│   │   ├── security/    # SecurityConfig, JwtFilter, UserPrincipal, JwtUtil
-│   │   └── service/     # Business logic (Auth, Cart, Discovery, Loyalty, etc.)
-│   └── src/main/resources/db/migration/ # Flyway SQL migrations (V1 - V22)
-├── frontend/         # React SPA (Vite, Tailwind CSS, Leaflet Maps)
-│   └── src/
-│       ├── components/  # DiscoveryMap, FulfillmentSelector, AuthModal, etc.
-│       ├── context/     # AuthContext, CartContext, LocationContext
-│       └── pages/       # Home, ShopDetailPage, CheckoutPage, ProfilePage
-├── documents/        # Requirements, system design, and security guides
-├── phase2_records/   # Complete Phase 2 implementation logs, plans, and architectural context
-└── docker/           # Docker Compose setups for PostgreSQL + PostGIS
+│   │   ├── config/          # DataSeeder, GlobalExceptionHandler, MailConfig
+│   │   ├── controller/      # Auth, Shop, Product, Cart, Order, Payment, Discovery, Delivery,
+│   │   │                    # Address, Admin, Dispatch, Realtime, Dispute, Coupon, Loyalty, Review, Wishlist
+│   │   ├── converter/       # JPA converters (RoleConverter, StringListConverter)
+│   │   ├── dto/             # Request/Response DTOs (OrderDTO, SplitCheckoutRequest, RazorpayVerifyRequest, etc.)
+│   │   ├── mapper/          # Entity-to-DTO mappers
+│   │   ├── model/           # JPA Entities (User, Shop, Product, Cart, Order, Payment, CustomerAddress, etc.)
+│   │   ├── repository/      # Spring Data JPA Repositories
+│   │   ├── security/        # SecurityConfig, JwtAuthenticationFilter, JwtTokenProvider
+│   │   └── service/         # Domain business logic (Payment, Order, Dispatch, RealtimeEvent, Recommendation, etc.)
+│   ├── src/main/resources/db/migration/   # Flyway SQL migrations (V1 - V25)
+│   └── src/test/java/com/orioncart/backend/
+│       ├── controller/      # CartController, PasswordReset, SecurityAuth, Ownership & Payment, TierABCIntegrationTest
+│       ├── migration/       # Phase2MigrationTest (PostgreSQL)
+│       └── service/         # CartServiceTest, CartServiceJpaTest, DeliveryServiceTest, DiscoveryServiceTest, LoyaltyServiceTest
+├── frontend/
+│   ├── src/
+│   │   ├── components/      # Navbar, AuthModal, LocationModal, DiscoveryMap, DriverTrackingMap, ProductCard,
+│   │   │                    # SellerOperationsPanels, FulfillmentSelector, QuickStockControl, BulkUpload
+│   │   ├── pages/           # LandingPage, DiscoveryPage, ProductListPage, ShopDetails, CartPage, CheckoutPage,
+│   │   │                    # PaymentPage, OrderSuccessPage, AccountPage, SellerDashboard, DriverDashboard, AdminPage
+│   │   ├── services/        # api.js (REST + SSE clients), placesService.js
+│   │   └── utils/           # orderUtils.js (order step descriptors, Luhn/UPI validation, discount & split helpers)
+│   └── tests/unit/          # Node unit test suite (orderUtils.test.mjs)
+├── .github/workflows/       # Backend CI, Frontend CI, and GHCR container publishing workflows
+├── docker/                  # Docker Compose setup for PostgreSQL + PostGIS
+├── documents/               # Architecture and setup documentation
+└── scripts/                 # Repository utility scripts (Flyway validation, startup helpers)
 ```
 
 ---
 
-## 🚀 Quickstart Guide (Local Development)
+## Local Development Quickstart
 
-### 1. Run the Backend
-Using the included Maven Wrapper (`mvnw`):
+### 1. Start the Backend (`http://localhost:7070`)
+By default, `backend/src/main/resources/application.properties` uses a local file-backed H2 database (`./data/orioncart_db`) with Hibernate `ddl-auto=update`. For PostgreSQL + PostGIS + Flyway (`V1`–`V25`), activate the Postgres profile / configure DB credentials in `backend/.env`.
+
 ```powershell
 cd backend
-# On Windows PowerShell:
 .\mvnw spring-boot:run
-
-# Or run offline with in-memory H2:
-.\run_backend_h2.ps1
+# Or with system Maven + JDK 21:
+mvn spring-boot:run
 ```
-The API server starts at `http://localhost:7070`.
 
-### 2. Run the Frontend
+### 2. Start the Frontend (`http://localhost:5173`)
+Vite proxies all `/api` requests to `http://localhost:7070` (`frontend/vite.config.js`).
+
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-The frontend application starts at `http://localhost:5173`.
+
+### Seeded Demo Accounts
+When `DataSeeder` initializes in development, these demo accounts use password `password`:
+* **Buyer:** `buyer` (`CUSTOMER`)
+* **Seller:** `seller` (`SHOPKEEPER`)
+* **Driver:** `driver` (`DRIVER`)
+* **Admin:** `admin` (`ADMIN`)
 
 ---
 
-## 🧪 Unit & Integration Testing (JUnit 5)
+## Verification & Test Suites
 
-The backend includes **JUnit 5 (JUnit Jupiter)** unit and integration tests configured via `spring-boot-starter-test`, **Mockito**, `@DataJpaTest`, and `MockMvc` running against an H2 in-memory database.
-
-### Backend Test Suites (`backend/src/test/java/com/orioncart/backend/`)
-* **Service Unit Tests (JUnit 5 + Mockito):**
-  * `service/DeliveryServiceTest.java` — Pickup slot generation and express delivery serviceability.
-  * `service/DiscoveryServiceTest.java` — Nearby shop discovery, product search, and rating sorting.
-  * `service/CartServiceTest.java` — Server-side cart unit tests.
-  * `service/LoyaltyServiceTest.java` — Loyalty service unit tests.
-* **JPA & Migration Tests:**
-  * `service/CartServiceJpaTest.java` — `@DataJpaTest` persistence verification for cart operations.
-  * `migration/Phase2MigrationTest.java` — Phase 2 database migration tests.
-* **Controller & Security Integration Tests (`@SpringBootTest` + `MockMvc`):**
-  * `controller/CartControllerIntegrationTest.java` — Cart controller API integration tests.
-  * `controller/PasswordResetIntegrationTest.java` — Password reset integration tests.
-  * `controller/SecurityAuthenticationIntegrationTest.java` — Security and JWT authentication integration tests.
-
-### Run JUnit Tests
+### Backend (JUnit 5 + `MockMvc` + `@DataJpaTest`)
 ```powershell
-cd backend
-.\mvnw test
-# Or using locally installed Maven:
-mvn test
+mvn -f backend/pom.xml test
+```
+* Integration suites: `CartControllerIntegrationTest`, `PasswordResetIntegrationTest`, `SecurityAuthenticationIntegrationTest`, `SecurityOwnershipAndPaymentIntegrationTest`, `TierABCIntegrationTest`.
+* Service & JPA suites: `CartServiceTest`, `CartServiceJpaTest`, `DeliveryServiceTest`, `DiscoveryServiceTest`, `LoyaltyServiceTest` (`Phase2MigrationTest` runs when PostgreSQL Docker environment is active).
+
+### Frontend (ESLint, Unit Tests & Production Build)
+```powershell
+cd frontend
+npm run lint
+npm test
+npm run build
+```
+
+### Flyway Migration Sequence Check
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\check_flyway_migrations.ps1
 ```
 
 ---
 
-## 🗺️ Implementation Roadmap Status
+## Docker Images & GitHub Actions CI
 
-### ✅ Completed (MVP & Phase 2 Groups 1 & 2)
-* [x] **Server-Side Cart Persistence (Item 1):** Multi-device cart sync, pessimistic lock guard, guest-to-user merge.
-* [x] **Checkout Loyalty Point Redemption (Item 2):** 20% cart total discount cap, 1 pt = ₹1, atomic debit & cancellation refund.
-* [x] **Discovery Page Map Visualization (Item 3):** Leaflet map pins, radius circle, interactive store popups.
-* [x] **Spring Security & JWT Filter Chain (Item 4):** Stateless security filter chain, role-based authorization, Google OAuth, email OTP password reset.
-* [x] **PostGIS Spatial Indexing (Item 5):** `GEOGRAPHY(Point,4326)` column, GiST index, ST_DWithin query with fallback.
+The GitHub Actions workflows build and publish the frontend and backend to GitHub Container Registry:
 
-### 🔮 Remaining Roadmap (Phase 2 Groups 3 & 4)
-* [ ] **Automated Low-Stock Push Notifications (Item 6):** Spring STOMP / WebSocket alerts to shopkeepers when inventory drops below threshold.
-* [ ] **Real-Time Order Tracking (Item 7):** Live WebSocket order status updates + delivery partner simulated GPS updates.
-* [ ] **Real Payment Gateway Integration (Item 8):** Live Razorpay checkout integration, webhook signature verification, automated reconciliation.
-* [ ] **Live 3PL Courier Dispatch (Item 9):** Courier partner API dispatch (Shiprocket / Borzo), automated AWB generation, delivery handoff tracking.
-
----
-
-## Docker images
-
-The GitHub Actions workflow builds and publishes the frontend and backend to GitHub Container Registry:
-
-- `ghcr.io/harshitkmr03/orioncart-frontend:latest` serves the React app on port 80 and forwards `/api` requests to a backend container named `backend`.
-- `ghcr.io/harshitkmr03/orioncart-backend:latest` serves the API on port 7070 and requires a PostgreSQL/PostGIS database plus the backend environment variables described in `backend/env.template`.
+* `ghcr.io/harshitkmr03/orioncart-frontend:latest` serves the React app on port 80 and forwards `/api` requests to a backend container named `backend`.
+* `ghcr.io/harshitkmr03/orioncart-backend:latest` serves the API on port 7070 and requires a PostgreSQL/PostGIS database plus the backend environment variables described in `backend/env.template`.
 
 To enable Google Maps and Google sign-in in the published frontend, add repository Actions variables named `VITE_GOOGLE_MAPS_API_KEY` and `VITE_GOOGLE_CLIENT_ID` before running the workflow. These integrations remain unconfigured if the variables are unset.
 
@@ -152,15 +153,4 @@ docker pull ghcr.io/harshitkmr03/orioncart-frontend:latest
 docker pull ghcr.io/harshitkmr03/orioncart-backend:latest
 ```
 
-In GitHub, run **Actions → Publish OrionCart images → Run workflow** to publish updated images.
-
-The backend CI workflow runs Maven tests, and the frontend CI workflow installs dependencies, runs tests, and builds the app on relevant pushes and pull requests. Both can also be started manually from the **Actions** tab.
-
-## 📄 Documentation
-
-For technical specifications, implementation logs, and guides:
-* [documents/requirements.md](file:///c:/orioncart/documents/requirements.md) — Comprehensive feature specifications.
-* [documents/PROJECT_SUMMARY.md](file:///c:/orioncart/documents/PROJECT_SUMMARY.md) — System architecture summary.
-* [documents/CHANGES_LOG.md](file:///c:/orioncart/documents/CHANGES_LOG.md) — Detailed development change log.
-* [documents/SECURITY_SETUP.md](file:///c:/orioncart/documents/SECURITY_SETUP.md) — Security setup & environment credentials guide.
-* [phase2_records/plans/phase2_master_roadmap.md](file:///c:/orioncart/phase2_records/plans/phase2_master_roadmap.md) — Phase 2 Master Roadmap.
+In GitHub, run **Actions -> Publish OrionCart images -> Run workflow** to publish updated images. The backend CI workflow runs Maven tests, and the frontend CI workflow installs dependencies, runs lint/unit tests, and builds the app on pushes, pull requests, and manual workflow dispatches.

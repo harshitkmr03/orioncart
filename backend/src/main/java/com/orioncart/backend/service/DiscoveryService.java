@@ -61,15 +61,7 @@ public class DiscoveryService {
                 shop.getAddress()
         );
 
-        List<Shop> nearbyShops;
-        try {
-            nearbyShops = shopRepository.findNearby(lat, lon, radiusKm);
-        } catch (Exception ex) {
-            nearbyShops = shopRepository.findAll().stream()
-                    .filter(s -> s.getLatitude() != null && s.getLongitude() != null)
-                    .filter(s -> calculateDistanceKm(lat, lon, s.getLatitude(), s.getLongitude()) <= radiusKm)
-                    .toList();
-        }
+        List<Shop> nearbyShops = findNearbyShops(lat, lon, radiusKm);
         Map<Long, ReviewService.ShopReviewSnapshot> reviewSnapshots = reviewService.getShopReviewSnapshots(
                 nearbyShops.stream().map(Shop::getId).toList()
         );
@@ -89,6 +81,17 @@ public class DiscoveryService {
      * the caller provides an origin lat/lon. Shops without coordinates will
      * have those fields as null.
      */
+    private List<Shop> findNearbyShops(double lat, double lon, double radiusKm) {
+        try {
+            return shopRepository.findNearby(lat, lon, radiusKm);
+        } catch (Exception ex) {
+            return shopRepository.findAll().stream()
+                    .filter(s -> s.getLatitude() != null && s.getLongitude() != null)
+                    .filter(s -> calculateDistanceKm(lat, lon, s.getLatitude(), s.getLongitude()) <= radiusKm)
+                    .toList();
+        }
+    }
+
     public List<DiscoveryShopResult> discoverAll(
             Double originLat,
             Double originLon,
@@ -135,7 +138,7 @@ public class DiscoveryService {
         }
 
         Set<String> requestedCategories = parseCategories(categories);
-        List<Shop> nearbyShops = shopRepository.findNearby(lat, lon, radiusKm).stream()
+        List<Shop> nearbyShops = findNearbyShops(lat, lon, radiusKm).stream()
                 .filter(shop -> requestedCategories.isEmpty() || requestedCategories.contains(normalize(shop.getCategory())))
                 .toList();
 
@@ -200,10 +203,29 @@ public class DiscoveryService {
                 shop.getImage(),
                 distanceKm,
                 etaMinutes,
-                "Hours unavailable",
+                buildShopStatusLabel(shop),
                 reviewSnapshot != null ? reviewSnapshot.averageRating() : null,
                 reviewSnapshot != null ? (int) reviewSnapshot.reviewCount() : 0
         );
+    }
+
+    private String buildShopStatusLabel(Shop shop) {
+        if (Boolean.FALSE.equals(shop.getIsOpen())) {
+            return "Closed now";
+        }
+        String openStr = shop.getOpenTime() != null && !shop.getOpenTime().isBlank() ? shop.getOpenTime().trim() : "09:00";
+        String closeStr = shop.getCloseTime() != null && !shop.getCloseTime().isBlank() ? shop.getCloseTime().trim() : "21:00";
+        try {
+            java.time.LocalTime open = java.time.LocalTime.parse(openStr);
+            java.time.LocalTime close = java.time.LocalTime.parse(closeStr);
+            java.time.LocalTime now = java.time.LocalTime.now();
+            boolean withinHours = !now.isBefore(open) && now.isBefore(close);
+            return withinHours
+                    ? "Open now · " + openStr + " - " + closeStr
+                    : "Closed · Opens " + openStr;
+        } catch (Exception ex) {
+            return "Open now";
+        }
     }
 
     private NearbyProductSearchResult toNearbyProductResult(Product product, DiscoveryShopResult shop) {
@@ -257,11 +279,36 @@ public class DiscoveryService {
         }
 
         for (String value : values) {
-            if (normalize(value).contains(normalizedQuery)) {
+            String normalizedVal = normalize(value);
+            if (normalizedVal.contains(normalizedQuery)) {
                 return true;
+            }
+            if (normalizedQuery.length() >= 4 && !normalizedVal.isBlank()) {
+                for (String token : normalizedVal.split("\\s+")) {
+                    int maxDist = normalizedQuery.length() >= 7 ? 2 : 1;
+                    if (token.length() >= 3 && levenshteinDistance(normalizedQuery, token) <= maxDist) {
+                        return true;
+                    }
+                }
             }
         }
         return false;
+    }
+
+    private int levenshteinDistance(String a, String b) {
+        int[][] dp = new int[a.length() + 1][b.length() + 1];
+        for (int i = 0; i <= a.length(); i++) dp[i][0] = i;
+        for (int j = 0; j <= b.length(); j++) dp[0][j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                dp[i][j] = Math.min(
+                        Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
+                        dp[i - 1][j - 1] + cost
+                );
+            }
+        }
+        return dp[a.length()][b.length()];
     }
 
     private Set<String> parseCategories(String categories) {

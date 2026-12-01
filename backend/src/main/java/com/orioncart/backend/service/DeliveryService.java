@@ -29,13 +29,27 @@ public class DeliveryService {
 
     public List<DeliverySlotOption> getPickupSlots(Long shopId, LocalDate date) {
         LocalDate requestedDate = date == null ? LocalDate.now() : date;
-        LocalTime start = LocalTime.of(9, 0);
-        LocalTime close = LocalTime.of(21, 0);
+        Shop shop = shopId != null ? shopRepository.findById(shopId).orElse(null) : null;
+
+        LocalTime start = parseShopTime(shop != null ? shop.getOpenTime() : null, LocalTime.of(9, 0));
+        LocalTime close = parseShopTime(shop != null ? shop.getCloseTime() : null, LocalTime.of(21, 0));
+        if (!close.isAfter(start)) {
+            close = LocalTime.of(21, 0);
+            if (!close.isAfter(start)) {
+                start = LocalTime.of(9, 0);
+            }
+        }
+
+        boolean shopOpen = shop == null || !Boolean.FALSE.equals(shop.getIsOpen());
+        boolean isToday = requestedDate.equals(LocalDate.now());
+        LocalTime now = LocalTime.now();
         List<DeliverySlotOption> slots = new ArrayList<>();
 
         for (LocalTime current = start; current.isBefore(close); current = current.plusHours(2)) {
-            LocalTime end = current.plusHours(2);
-            String label = requestedDate.equals(LocalDate.now()) ? "Today" : requestedDate.toString();
+            LocalTime candidateEnd = current.plusHours(2);
+            LocalTime end = candidateEnd.isAfter(close) ? close : candidateEnd;
+            String label = isToday ? "Today" : requestedDate.toString();
+            boolean available = shopOpen && (!isToday || end.isAfter(now));
             slots.add(new DeliverySlotOption(
                     requestedDate + "-pickup-" + current,
                     Order.DeliveryMethod.PICKUP.name(),
@@ -45,15 +59,31 @@ public class DeliveryService {
                     current.format(SLOT_LABEL_FORMAT) + " - " + end.format(SLOT_LABEL_FORMAT),
                     0,
                     null,
-                    true
+                    available
             ));
+            if (end.equals(close)) {
+                break;
+            }
         }
 
         return slots;
     }
 
+    private LocalTime parseShopTime(String raw, LocalTime fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return LocalTime.parse(raw.trim(), TIME_FORMAT);
+        } catch (Exception ex) {
+            return fallback;
+        }
+    }
+
     public List<DeliverySlotOption> getScheduledSlots(LocalDate date) {
         LocalDate requestedDate = date == null ? LocalDate.now() : date;
+        boolean isToday = requestedDate.equals(LocalDate.now());
+        LocalTime now = LocalTime.now();
 
         List<SlotTemplate> templates = List.of(
                 new SlotTemplate("MORNING", LocalTime.of(9, 0), LocalTime.of(12, 0), LocalTime.of(8, 0), 15),
@@ -64,6 +94,7 @@ public class DeliveryService {
 
         List<DeliverySlotOption> slots = new ArrayList<>();
         for (SlotTemplate template : templates) {
+            boolean available = !isToday || template.endTime().isAfter(now);
             slots.add(new DeliverySlotOption(
                     requestedDate + "-scheduled-" + template.id(),
                     Order.DeliveryMethod.SCHEDULED.name(),
@@ -73,7 +104,7 @@ public class DeliveryService {
                     template.startTime().format(SLOT_LABEL_FORMAT) + " - " + template.endTime().format(SLOT_LABEL_FORMAT),
                     template.charge(),
                     null,
-                    true
+                    available
             ));
         }
 

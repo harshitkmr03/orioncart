@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -116,6 +117,63 @@ public class CouponService {
             coupon.setCurrentUses((coupon.getCurrentUses() == null ? 0 : coupon.getCurrentUses()) + 1);
             couponRepository.save(coupon);
         });
+    }
+
+    public List<Coupon> getShopCoupons(Long shopId) {
+        return couponRepository.findByShopIdOrderByCreatedAtDesc(shopId);
+    }
+
+    public List<Coupon> getAllCoupons() {
+        return couponRepository.findAllByOrderByCreatedAtDesc();
+    }
+
+    public Coupon createCoupon(Coupon input, String scope, Long shopId) {
+        if (input == null || input.getCode() == null || input.getCode().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Coupon code is required");
+        }
+        String normalizedCode = input.getCode().trim().toUpperCase(Locale.ROOT);
+        if (couponRepository.findByCodeIgnoreCase(normalizedCode).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Coupon code already exists");
+        }
+        if (input.getDiscountValue() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Discount value must be greater than zero");
+        }
+        Coupon.DiscountType type = input.getDiscountType() == null ? Coupon.DiscountType.FLAT : input.getDiscountType();
+        if (type == Coupon.DiscountType.PERCENTAGE && input.getDiscountValue() > 90) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Percentage discount cannot exceed 90%");
+        }
+
+        Coupon coupon = new Coupon();
+        coupon.setCode(normalizedCode);
+        coupon.setDiscountType(type);
+        coupon.setDiscountValue(input.getDiscountValue());
+        coupon.setMinOrderValue(Math.max(0, input.getMinOrderValue()));
+        coupon.setMaxUses(input.getMaxUses());
+        coupon.setCurrentUses(0);
+        coupon.setValidFrom(input.getValidFrom());
+        coupon.setValidUntil(input.getValidUntil());
+        coupon.setScope(scope);
+        coupon.setShopId("SHOP".equalsIgnoreCase(scope) ? shopId : null);
+        coupon.setActive(input.getActive() == null ? Boolean.TRUE : input.getActive());
+        coupon.setCreatedAt(LocalDateTime.now());
+        return couponRepository.save(coupon);
+    }
+
+    public Coupon toggleCoupon(Long couponId, Long ownerShopOwnerId, boolean isAdmin, com.orioncart.backend.repository.ShopRepository shopRepository) {
+        Coupon coupon = couponRepository.findById(couponId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Coupon not found"));
+        if (!isAdmin) {
+            if (!"SHOP".equalsIgnoreCase(safe(coupon.getScope())) || coupon.getShopId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can modify platform coupons");
+            }
+            var shop = shopRepository.findById(coupon.getShopId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shop not found"));
+            if (ownerShopOwnerId == null || shop.getOwner() == null || !ownerShopOwnerId.equals(shop.getOwner().getId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this coupon's shop");
+            }
+        }
+        coupon.setActive(!Boolean.TRUE.equals(coupon.getActive()));
+        return couponRepository.save(coupon);
     }
 
     private double calculateDiscount(Coupon coupon, double subtotal) {

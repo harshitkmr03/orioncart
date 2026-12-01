@@ -10,6 +10,10 @@ public interface DisputeRepository extends JpaRepository<Dispute, Long> {
 
     List<Dispute> findByCustomer_IdAndOrder_IdOrderByRaisedAtDesc(Long customerId, Long orderId);
 
+    List<Dispute> findByShop_IdOrderByRaisedAtDesc(Long shopId);
+
+    List<Dispute> findAllByOrderByRaisedAtDesc();
+
     boolean existsByOrder_IdAndCustomer_Id(Long orderId, Long customerId);
 }
 

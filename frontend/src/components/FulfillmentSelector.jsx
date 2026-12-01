@@ -10,7 +10,6 @@ const FulfillmentSelector = ({
     scheduledSlots = [],
     expressServiceability = null,
     singleShopOrder = true,
-    onSwitchToTomorrow = null,
 }) => {
     const options = [
         {
@@ -45,15 +44,21 @@ const FulfillmentSelector = ({
         },
     ];
 
-    const slotOptions = selected === 'PICKUP' ? pickupSlots : selected === 'SCHEDULED' ? scheduledSlots : [];
+    const slotOptions = React.useMemo(
+        () => (selected === 'PICKUP' ? pickupSlots : selected === 'SCHEDULED' ? scheduledSlots : []),
+        [selected, pickupSlots, scheduledSlots]
+    );
 
     React.useEffect(() => {
         if ((selected === 'PICKUP' || selected === 'SCHEDULED') && onSlotChange) {
             const currentSlots = (slotOptions && slotOptions.length > 0) ? slotOptions : [
-                { id: selected === 'PICKUP' ? 'pickup-m' : 'sched-m' }
+                { id: selected === 'PICKUP' ? 'pickup-m' : 'sched-m', available: true }
             ];
-            if (!selectedSlotId || !currentSlots.some((s) => s.id === selectedSlotId)) {
-                onSlotChange(currentSlots[0].id);
+            const availableSlots = currentSlots.filter((s) => s.available !== false);
+            if (!selectedSlotId || !availableSlots.some((s) => s.id === selectedSlotId)) {
+                if (availableSlots.length > 0) {
+                    onSlotChange(availableSlots[0].id);
+                }
             }
         }
     }, [selected, selectedSlotId, slotOptions, onSlotChange]);
@@ -146,21 +151,27 @@ const FulfillmentSelector = ({
                             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                                 {displaySlots.map((slot) => {
                                     const active = selectedSlotId === slot.id;
+                                    const isAvailable = slot.available !== false;
                                     return (
                                         <button
                                             key={slot.id}
                                             type="button"
-                                            onClick={() => onSlotChange(slot.id)}
-                                            className={`rounded-2xl border px-4 py-3 text-left transition cursor-pointer ${
-                                                active
-                                                    ? 'border-primary bg-white shadow-sm ring-2 ring-primary/20'
-                                                    : 'border-slate-200 bg-white hover:border-primary/40 hover:shadow-xs'
+                                            disabled={!isAvailable}
+                                            onClick={() => isAvailable && onSlotChange(slot.id)}
+                                            className={`rounded-2xl border px-4 py-3 text-left transition ${
+                                                !isAvailable
+                                                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 opacity-60'
+                                                    : active
+                                                        ? 'cursor-pointer border-primary bg-white shadow-sm ring-2 ring-primary/20'
+                                                        : 'cursor-pointer border-slate-200 bg-white hover:border-primary/40 hover:shadow-xs'
                                             }`}
                                         >
                                             <div className="flex items-center justify-between">
                                                 <p className="text-sm font-semibold text-slate-900">{slot.label}</p>
-                                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                                                    Available
+                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                                    isAvailable ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                                                }`}>
+                                                    {isAvailable ? 'Available' : 'Unavailable'}
                                                 </span>
                                             </div>
                                             <p className="mt-1 text-sm text-slate-600">{slot.displayWindow}</p>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Minus, Plus, Trash2, ShoppingBag, ArrowLeft, Cloud } from 'lucide-react';
+import { Minus, Plus, Trash2, ShoppingBag, ArrowLeft, Cloud, Layers } from 'lucide-react';
+import { groupItemsByShop } from '../utils/orderUtils';
 
 export default function CartPage({ items: controlledItems, onUpdateQuantity, onRemove, onClear, serverSynced, cartReady = true }) {
   const isControlled = Array.isArray(controlledItems);
@@ -59,6 +60,7 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
   };
 
   const subtotal = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const shopGroups = groupItemsByShop(items);
   const hasUnavailableItems = items.some((item) => (
     Number.isFinite(Number(item.availableStock))
       && (Number(item.availableStock) < 1 || item.quantity > Number(item.availableStock))
@@ -105,7 +107,20 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* Cart Items */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-2 space-y-4">
+              {shopGroups.length > 1 && (
+                <div className="flex items-start gap-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900">
+                  <Layers size={18} className="mt-0.5 shrink-0 text-indigo-600" />
+                  <div>
+                    <p className="font-semibold">
+                      Multi-Shop Cart: splitting automatically across {shopGroups.length} stores
+                    </p>
+                    <p className="mt-1 text-indigo-800">
+                      {shopGroups.map((group) => `${group.shopName} (${group.items.length} item${group.items.length > 1 ? 's' : ''})`).join(' • ')}
+                    </p>
+                  </div>
+                </div>
+              )}
               <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                 <div className="p-6 border-b border-gray-200">
                   <h2 className="text-lg font-semibold text-gray-900">

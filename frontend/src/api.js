@@ -38,7 +38,7 @@ export const api = {
                     });
                 }
             }
-        } catch (e) {
+        } catch {
             // Ignore local fetch errors
         }
 
@@ -65,7 +65,7 @@ export const api = {
                     }
                 }
             }
-        } catch (e) {}
+        } catch { /* ignore external lookup failure */ }
 
         // 3. Fallback to Wikipedia Image API if still need more results
         if (results.length < 5) {
@@ -89,7 +89,7 @@ export const api = {
                         }
                     }
                 }
-            } catch (e) {}
+            } catch { /* ignore external lookup failure */ }
         }
 
         return results.slice(0, 8);

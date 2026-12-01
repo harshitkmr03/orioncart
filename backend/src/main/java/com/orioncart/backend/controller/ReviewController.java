@@ -31,14 +31,10 @@ public class ReviewController {
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @RequestBody ReviewRequest request
     ) {
-        if (token == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Missing authentication token"));
-        }
-
         return authService.getUserIdForToken(token)
                 .flatMap(userService::findById)
                 .<ResponseEntity<?>>map(user -> ResponseEntity.ok(reviewService.createReview(user.getId(), request)))
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Invalid or expired token")));
+                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
     }
 
     @GetMapping("/shops/{shopId}/reviews")

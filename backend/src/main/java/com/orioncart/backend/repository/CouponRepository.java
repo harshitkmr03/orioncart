@@ -8,10 +8,17 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface CouponRepository extends JpaRepository<Coupon, Long> {
     Optional<Coupon> findByCodeIgnoreCase(String code);
+
+    List<Coupon> findByShopIdOrderByCreatedAtDesc(Long shopId);
+
+    List<Coupon> findByScopeIgnoreCaseOrderByCreatedAtDesc(String scope);
+
+    List<Coupon> findAllByOrderByCreatedAtDesc();
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Coupon c WHERE LOWER(c.code) = LOWER(:code)")

@@ -49,11 +49,11 @@ const HeroCarousel = ({ overlayChildren }) => {
             try {
               const r = await fetch(p, { method: 'HEAD' });
               if (r.ok) return p; // return the first available path
-            } catch (err) {
+            } catch {
               try {
                 const rr = await fetch(p, { method: 'GET' });
                 if (rr.ok) return p;
-              } catch (e) {
+              } catch {
                 // continue to next candidate
               }
             }
@@ -69,7 +69,7 @@ const HeroCarousel = ({ overlayChildren }) => {
           // prefer available videos (in candidate order) and then append image fallbacks
           setSlides([...availableVideos, ...imageSlides]);
         }
-      } catch (err) {
+      } catch {
         // if anything goes wrong, just leave the image slides
         if (!cancelled) setSlides(imageSlides);
       }
@@ -103,7 +103,7 @@ const HeroCarousel = ({ overlayChildren }) => {
           setAutoplayBlocked(true);
           setMuted(true);
           // try to play muted
-          try { el.muted = true; el.play(); } catch (e) { /* ignore */ }
+          try { el.muted = true; el.play(); } catch { /* ignore */ }
         });
       }
     }

@@ -11,7 +11,8 @@ import {
     Store,
 } from 'lucide-react';
 import FulfillmentSelector from '../components/FulfillmentSelector';
-import { couponAPI, deliveryAPI, loyaltyAPI, shopAPI } from '../services/api';
+import { addressAPI, couponAPI, deliveryAPI, loyaltyAPI, shopAPI } from '../services/api';
+import { groupItemsByShop } from '../utils/orderUtils';
 
 const DEMO_LOCATION = {
     lat: 22.7196,
@@ -48,6 +49,8 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
     const [expressServiceability, setExpressServiceability] = useState(null);
     const [locationCoords, setLocationCoords] = useState(null);
     const [locationLabel, setLocationLabel] = useState('Resolving delivery location...');
+    const [savedAddresses, setSavedAddresses] = useState([]);
+    const [saveNewAddress, setSaveNewAddress] = useState(false);
     const [loadingFulfillment, setLoadingFulfillment] = useState(true);
     const [checkoutError, setCheckoutError] = useState('');
     const [loyaltyBalance, setLoyaltyBalance] = useState(null);
@@ -208,22 +211,14 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
 
             if (cancelled) return;
 
-            // Make sure ALL slots have available: true as requested by the user
             const ensuredScheduled = (scheduledData && scheduledData.length > 0 ? scheduledData : DEFAULT_SCHEDULED_SLOTS)
-                .map(slot => ({ ...slot, available: true }));
+                .map(slot => ({ ...slot, available: slot.available !== false }));
             const ensuredPickup = (pickupData && pickupData.length > 0 ? pickupData : DEFAULT_PICKUP_SLOTS)
-                .map(slot => ({ ...slot, available: true }));
+                .map(slot => ({ ...slot, available: slot.available !== false }));
 
             setScheduledSlots(ensuredScheduled);
             setPickupSlots(ensuredPickup);
             setExpressServiceability(serviceabilityData || { serviceable: true, estimatedMinutes: 30, deliveryCharge: 25 });
-
-            const activeSlots = fulfillmentType === 'PICKUP' ? ensuredPickup : ensuredScheduled;
-            if (activeSlots.length > 0) {
-                if (!selectedSlotId || !activeSlots.some(s => s.id === selectedSlotId)) {
-                    setSelectedSlotId(activeSlots[0].id);
-                }
-            }
 
             setLoadingFulfillment(false);
         };
@@ -255,6 +250,60 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
             }
         })();
 
+        return () => {
+            cancelled = true;
+        };
+    }, [isAuthed]);
+
+    useEffect(() => {
+        const applyStoredLocation = (detail) => {
+            try {
+                const loc = detail || JSON.parse(localStorage.getItem('selectedLocation') || 'null');
+                const lat = Number(loc?.lat);
+                const lon = Number(loc?.lon);
+                if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                    setLocationCoords({ lat, lon });
+                    setLocationLabel(loc.displayName || 'Using selected delivery location');
+                }
+            } catch { /* ignore */ }
+        };
+
+        applyStoredLocation();
+        const handler = (event) => applyStoredLocation(event?.detail);
+        window.addEventListener('locationChanged', handler);
+        return () => window.removeEventListener('locationChanged', handler);
+    }, []);
+
+    useEffect(() => {
+        if (!isAuthed) {
+            setSavedAddresses([]);
+            return;
+        }
+        let cancelled = false;
+        addressAPI.list()
+            .then((list) => {
+                if (cancelled || !Array.isArray(list)) return;
+                setSavedAddresses(list);
+                const def = list.find((a) => a.isDefault) || list[0];
+                if (def) {
+                    setFormData((prev) => (prev.address ? prev : {
+                        ...prev,
+                        fullName: def.fullName || prev.fullName,
+                        phone: def.phone || prev.phone,
+                        address: def.addressLine || prev.address,
+                        city: def.city || prev.city,
+                        state: def.state || prev.state,
+                        zipCode: def.zipCode || prev.zipCode,
+                    }));
+                    if (Number.isFinite(Number(def.latitude)) && Number.isFinite(Number(def.longitude))) {
+                        setLocationCoords({ lat: Number(def.latitude), lon: Number(def.longitude) });
+                        setLocationLabel(`${def.label || 'Saved Address'}: ${def.addressLine}`);
+                    }
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setSavedAddresses([]);
+            });
         return () => {
             cancelled = true;
         };
@@ -382,6 +431,23 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
 
         setLoading(true);
 
+        if (saveNewAddress && !isPickup && formData.address.trim()) {
+            try {
+                await addressAPI.create({
+                    label: 'Checkout Address',
+                    fullName: formData.fullName,
+                    phone: formData.phone,
+                    addressLine: formData.address,
+                    city: formData.city,
+                    state: formData.state,
+                    zipCode: formData.zipCode,
+                    latitude: locationCoords?.lat ?? null,
+                    longitude: locationCoords?.lon ?? null,
+                    isDefault: savedAddresses.length === 0,
+                });
+            } catch { /* non-blocking save */ }
+        }
+
         const selectedSlot = fulfillmentType === 'PICKUP' ? selectedPickupSlot : selectedScheduledSlot;
         const scheduleTime = selectedSlot
             ? `${slotDate}T${selectedSlot.windowStart}:00`
@@ -411,6 +477,7 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                 expressServiceability,
                 primaryShopName,
                 singleShopOrder,
+                isMultiShop: shopIds.length > 1,
             },
         });
         setLoading(false);
@@ -448,8 +515,9 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                 )}
 
                 {shopIds.length > 1 && (
-                    <div className="mb-6 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
-                        This cart includes items from multiple shops. Pickup and express are disabled, but scheduled delivery is still available.
+                    <div className="mb-6 rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900">
+                        <span className="font-semibold">Multi-shop split checkout enabled:</span> Your cart across{' '}
+                        {groupItemsByShop(cartItems).length} stores will automatically split into individual shop orders at payment.
                     </div>
                 )}
 
@@ -522,6 +590,41 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                                     {isPickup ? 'Pickup Contact Details' : 'Delivery Address'}
                                 </h2>
                             </div>
+
+                            {!isPickup && savedAddresses.length > 0 && (
+                                <div className="mb-4 space-y-2">
+                                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Quick-select saved address</p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {savedAddresses.map((addr) => (
+                                            <button
+                                                key={addr.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormData((prev) => ({
+                                                        ...prev,
+                                                        fullName: addr.fullName || prev.fullName,
+                                                        phone: addr.phone || prev.phone,
+                                                        address: addr.addressLine || '',
+                                                        city: addr.city || '',
+                                                        state: addr.state || '',
+                                                        zipCode: addr.zipCode || '',
+                                                    }));
+                                                    if (Number.isFinite(Number(addr.latitude)) && Number.isFinite(Number(addr.longitude))) {
+                                                        setLocationCoords({ lat: Number(addr.latitude), lon: Number(addr.longitude) });
+                                                        setLocationLabel(`${addr.label}: ${addr.addressLine}`);
+                                                    }
+                                                }}
+                                                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs transition hover:border-primary hover:bg-white"
+                                            >
+                                                <span className="block font-semibold text-slate-900">
+                                                    {addr.label} {addr.isDefault ? '• Default' : ''}
+                                                </span>
+                                                <span className="text-slate-600">{addr.addressLine}, {addr.city}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="space-y-4">
                                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -596,6 +699,17 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                                                 className="rounded-lg border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary"
                                             />
                                         </div>
+                                        {isAuthed && (
+                                            <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer pt-1">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={saveNewAddress}
+                                                    onChange={(e) => setSaveNewAddress(e.target.checked)}
+                                                    className="h-4 w-4 accent-primary"
+                                                />
+                                                Save this delivery address to my account
+                                            </label>
+                                        )}
                                     </>
                                 )}
                             </div>
@@ -611,6 +725,7 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                                 {[
                                     { value: 'card', label: 'Credit / Debit Card' },
                                     { value: 'upi', label: 'UPI / Net Banking' },
+                                    { value: 'razorpay', label: 'Razorpay Checkout (Cards / UPI / Wallets)' },
                                     { value: 'cod', label: 'Cash on Delivery' },
                                 ].map((method) => (
                                     <label

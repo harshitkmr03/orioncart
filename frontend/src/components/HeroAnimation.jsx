@@ -27,11 +27,11 @@ const HeroAnimation = () => {
                 if (p && typeof p.then === 'function') {
                     p.catch(() => {
                         // Autoplay failed, try again muted (redundant but safe)
-                        try { v.muted = true; v.play(); } catch (e) { }
+                        try { v.muted = true; v.play(); } catch { /* ignore */ }
                     });
                 }
             } else {
-                try { v.pause(); v.currentTime = 0; } catch (e) { /* ignore */ }
+                try { v.pause(); v.currentTime = 0; } catch { /* ignore */ }
             }
         });
     }, [active]);

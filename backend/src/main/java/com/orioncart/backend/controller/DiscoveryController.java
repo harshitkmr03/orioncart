@@ -21,6 +21,16 @@ public class DiscoveryController {
     private DiscoveryService discoveryService;
 
     @Autowired
+    private com.orioncart.backend.service.RecommendationService recommendationService;
+
+    @GetMapping("/recommendations")
+    public List<com.orioncart.backend.model.Product> getRecommendedProducts(
+            @RequestParam(defaultValue = "6") int limit
+    ) {
+        return recommendationService.getGeneralRecommendations(limit);
+    }
+
+    @Autowired
     private ShopService shopService;
 
     /**
