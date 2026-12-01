@@ -1,0 +1,75 @@
+services:
+  - type: web
+    name: orioncart-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /api/shops
+    domains:
+      - api.harshitkumar.in
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: DB_HOST
+        fromDatabase:
+          name: orioncart-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: orioncart-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: orioncart-db
+          property: database
+      - key: SPRING_DATASOURCE_USERNAME
+        fromDatabase:
+          name: orioncart-db
+          property: user
+      - key: SPRING_DATASOURCE_PASSWORD
+        fromDatabase:
+          name: orioncart-db
+          property: password
+      - key: SPRING_JPA_HIBERNATE_DDL_AUTO
+        value: none
+      - key: SPRING_FLYWAY_ENABLED
+        value: "true"
+      - key: SPRING_H2_CONSOLE_ENABLED
+        value: "false"
+      - key: APP_DEMO_SEED_ENABLED
+        value: "true"
+      - key: APP_DEMO_SEED_PASSWORD
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRATION_MS
+        value: "86400000"
+
+  - type: web
+    name: orioncart-frontend
+    runtime: docker
+    rootDir: frontend
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    domains:
+      - harshitkumar.in
+    envVars:
+      - key: BACKEND_SCHEME
+        value: https
+      - key: BACKEND_EXTERNAL_HOSTNAME
+        fromService:
+          name: orioncart-backend
+          type: web
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
+
+databases:
+  - name: orioncart-db
+    databaseName: orioncart
+    user: orioncart
+    postgresMajorVersion: "16"
+    region: singapore
+    plan: free
+    ipAllowList: []

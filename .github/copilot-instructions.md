@@ -4,7 +4,7 @@ This file gives actionable, repo-specific guidance for AI coding agents working 
 
 ## Quick Architecture Summary
 
-- **Backend:** Java Spring Boot application in `backend/` (Java 21, `pom.xml`). Main code under `backend/src/main/java` (package root `com.localconnect`). Spring Boot configuration in `backend/src/main/resources/application.properties`.
+- **Backend:** Java Spring Boot application in `backend/` (Java 25, `pom.xml`). Main code under `backend/src/main/java` (package root `com.localconnect`). Spring Boot configuration in `backend/src/main/resources/application.properties`.
 - **Frontend:** React + Vite app in `frontend/` (`package.json`, `src/`). React entry is `frontend/src/main.jsx` and many API helpers live in `frontend/src/api.js` and `frontend/src/services/api.js`.
 - **Build toolchain included:** a full Maven distribution at `tools/apache-maven-3.9.6/` is committed — use `mvn.cmd` from that folder on Windows if system Maven isn't available.
 
@@ -47,7 +47,7 @@ Note: `npm start` will fail because there is no `start` script in `package.json`
 
 ## Coding Patterns & Project Conventions
 
-- Java: project uses Spring Boot conventions and Lombok (optional). Compiler plugin explicitly targets Java 21 via `<release>21</release>` in `pom.xml`.
+- Java: project uses Spring Boot conventions and Lombok (optional). Compiler plugin explicitly targets Java 25 via `${java.version}` in `pom.xml`.
 - Migrations: Flyway is included. Place SQL migrations under `backend/src/main/resources/db/migration`.
 - Frontend API layer: higher-level API helpers are in `frontend/src/services/api.js`; smaller helpers in `frontend/src/api.js`. Use `'/api'` base path.
 - Error handling in frontend fetch helpers: they throw `Error('Failed to ...')` when `response.ok` is false — follow this pattern for new fetch utilities.
@@ -55,7 +55,7 @@ Note: `npm start` will fail because there is no `start` script in `package.json`
 ## Common Pitfalls & To-Do Checks for PRs
 
 - API proxy mismatch: If frontend dev can't reach backend, check `frontend/vite.config.js` proxy `target` vs `backend` `server.port`.
-- When changing Java version or `pom.xml`, ensure the Maven compiler plugin `release` property matches `java.version` and that `tools/apache-maven-3.9.6` is used for consistent builds.
+- When changing Java version or `pom.xml`, ensure the Maven compiler plugin `release` property matches `java.version` and use the Maven Wrapper (Maven 3.9.11) for consistent builds.
 - If enabling Flyway migrations during testing/deploy, set `FLYWAY_ENABLED=true` and verify `spring.flyway.locations` (default: `classpath:db/migration`).
 
 ## Files to Inspect for Context (examples)

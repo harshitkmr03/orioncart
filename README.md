@@ -2,7 +2,7 @@
 
 > **Connecting Neighborhood Shops Directly with Local Customers**
 
-OrionCart is a full-stack hyper-local e-commerce marketplace built with **Spring Boot 3.2.3 (Java 21)** and **React 19 + Vite**. Customers discover nearby stores on an interactive Leaflet map, filter products with fuzzy search and live stock visibility, split multi-store carts into per-shop orders, pay via Card / UPI / COD / Razorpay verification, and track dispatched riders on a live GPS map powered by Server-Sent Events (SSE). Sellers, drivers, and platform admins each have dedicated operational portals.
+OrionCart is a full-stack hyper-local e-commerce marketplace built with **Spring Boot 3.5.16 (Java 25)** and **React 19 + Vite**. Customers discover nearby stores on an interactive Leaflet map, filter products with fuzzy search and live stock visibility, split multi-store carts into per-shop orders, pay via Card / UPI / COD / Razorpay verification, and track dispatched riders on a live GPS map powered by Server-Sent Events (SSE). Sellers, drivers, and platform admins each have dedicated operational portals.
 
 ---
 
@@ -37,7 +37,7 @@ OrionCart is a full-stack hyper-local e-commerce marketplace built with **Spring
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 19, Vite 7, React Router 7, Tailwind CSS 3, Leaflet / React-Leaflet 5, Lucide Icons, jsPDF, ESLint 9 |
-| **Backend** | Java 21, Spring Boot 3.2.3, Spring Security 6, Spring Data JPA / Hibernate, Spring `SseEmitter`, JavaMailSender, Apache Commons CSV |
+| **Backend** | Java 25, Spring Boot 3.5.16, Spring Security 6, Spring Data JPA / Hibernate, Spring `SseEmitter`, JavaMailSender, Apache Commons CSV |
 | **Database** | PostgreSQL 16 + PostGIS (production) / File-backed or In-Memory H2 (local development & tests) |
 | **Migrations** | Flyway SQL migrations (`V1` through `V25`) |
 | **Security & Auth** | JJWT (HMAC-SHA256), BCrypt Password Hashing, Google ID Token Verifier |
@@ -91,7 +91,7 @@ By default, `backend/src/main/resources/application.properties` uses a local fil
 ```powershell
 cd backend
 .\mvnw spring-boot:run
-# Or with system Maven + JDK 21:
+# Or with system Maven + JDK 25:
 mvn spring-boot:run
 ```
 
@@ -105,11 +105,13 @@ npm run dev
 ```
 
 ### Seeded Demo Accounts
-When `DataSeeder` initializes in development, these demo accounts use password `password`:
+When `DataSeeder` initializes locally, these demo accounts use password `password`:
 * **Buyer:** `buyer` (`CUSTOMER`)
 * **Seller:** `seller` (`SHOPKEEPER`)
 * **Driver:** `driver` (`DRIVER`)
 * **Admin:** `admin` (`ADMIN`)
+
+The Render demo seeds these accounts with a generated password stored in the Render service environment, rather than using the local default.
 
 ---
 
@@ -141,7 +143,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check_flyway_migrations.ps1
 
 The GitHub Actions workflows build and publish the frontend and backend to GitHub Container Registry:
 
-* `ghcr.io/harshitkmr03/orioncart-frontend:latest` serves the React app on port 80 and forwards `/api` requests to a backend container named `backend`.
+* `ghcr.io/harshitkmr03/orioncart-frontend:latest` serves the React app on port 10000 and forwards `/api` requests to the backend.
 * `ghcr.io/harshitkmr03/orioncart-backend:latest` serves the API on port 7070 and requires a PostgreSQL/PostGIS database plus the backend environment variables described in `backend/env.template`.
 
 To enable Google Maps and Google sign-in in the published frontend, add repository Actions variables named `VITE_GOOGLE_MAPS_API_KEY` and `VITE_GOOGLE_CLIENT_ID` before running the workflow. These integrations remain unconfigured if the variables are unset.
@@ -153,4 +155,16 @@ docker pull ghcr.io/harshitkmr03/orioncart-frontend:latest
 docker pull ghcr.io/harshitkmr03/orioncart-backend:latest
 ```
 
-In GitHub, run **Actions -> Publish OrionCart images -> Run workflow** to publish updated images. The backend CI workflow runs Maven tests, and the frontend CI workflow installs dependencies, runs lint/unit tests, and builds the app on pushes, pull requests, and manual workflow dispatches.
+In GitHub, run **Actions -> Publish OrionCart images -> Run workflow** to publish updated images. The backend CI workflow runs Maven tests; the frontend CI workflow installs dependencies, runs unit tests, and builds the app on pushes, pull requests, and manual workflow dispatches.
+
+## Render Demo Deployment
+
+The root `render.yaml` provisions a temporary free-tier demo:
+
+* `harshitkumar.in` serves the frontend; `api.harshitkumar.in` points to the backend.
+* Render Postgres runs PostGIS migrations; the backend health check queries `/api/shops`.
+* The demo seed password and JWT secret are generated in Render, not committed to this repository.
+
+To deploy, connect this GitHub repository in Render, choose **New + → Blueprint**, and select `render.yaml`. After the services are created, use each service's **Custom Domains** page to verify the DNS records Render provides, then add those records in GoDaddy. Render issues TLS certificates after DNS verification.
+
+**This is for a disposable demo, not production:** free web services sleep after 15 minutes without traffic, and free Postgres expires 30 days after creation. Its database and user/order data must be migrated to a paid persistent database before relying on it.

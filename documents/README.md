@@ -3,7 +3,7 @@
 This document gives quick steps to run OrionCart (frontend + backend) locally.
 
 ## Prerequisites
-- Java 21 JDK
+- Java 25 JDK
 - Node.js (v18+) & npm
 - PostgreSQL 16 with PostGIS extension (or use in-memory H2 mode for offline testing)
 

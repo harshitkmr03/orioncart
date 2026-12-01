@@ -1,4 +1,4 @@
-FROM maven:3.9.6-eclipse-temurin-21 AS build
+FROM maven:3.9.11-eclipse-temurin-25 AS build
 WORKDIR /workspace
 
 # Copy sources and build the application
@@ -6,12 +6,14 @@ COPY pom.xml .
 COPY src ./src
 RUN mvn -B -Dmaven.test.skip=true clean package
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 # Copy built jar from the build stage
 COPY --from=build /workspace/target/*.jar app.jar
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-EXPOSE 7070
+EXPOSE 10000 7070
 
-ENTRYPOINT ["java","-jar","/app/app.jar"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

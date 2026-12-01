@@ -2,9 +2,11 @@ package com.orioncart.backend.config;
 
 import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +20,7 @@ import java.util.Optional;
  * is empty.
  */
 @Component
+@ConditionalOnProperty(name = "app.demo-seed.enabled", havingValue = "true")
 public class DataSeeder implements CommandLineRunner {
 
         private final Logger log = LoggerFactory.getLogger(DataSeeder.class);
@@ -25,15 +28,18 @@ public class DataSeeder implements CommandLineRunner {
         private final com.orioncart.backend.repository.ShopRepository shopRepository;
         private final com.orioncart.backend.repository.ProductRepository productRepository;
         private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+        private final String demoPassword;
 
         public DataSeeder(UserRepository userRepository,
                         com.orioncart.backend.repository.ShopRepository shopRepository,
                         com.orioncart.backend.repository.ProductRepository productRepository,
-                        org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+                        org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+                        @Value("${app.demo-seed.password:password}") String demoPassword) {
                 this.userRepository = userRepository;
                 this.shopRepository = shopRepository;
                 this.productRepository = productRepository;
                 this.jdbcTemplate = jdbcTemplate;
+                this.demoPassword = demoPassword;
         }
 
         @Override
@@ -59,7 +65,7 @@ public class DataSeeder implements CommandLineRunner {
                         u.setRole(User.Role.SHOPKEEPER);
                         return u;
                 });
-                seller.setPassword(encoder.encode("password"));
+                seller.setPassword(encoder.encode(demoPassword));
                 userRepository.save(seller);
 
                 // Upsert buyer
@@ -69,7 +75,7 @@ public class DataSeeder implements CommandLineRunner {
                         u.setRole(User.Role.CUSTOMER);
                         return u;
                 });
-                buyer.setPassword(encoder.encode("password"));
+                buyer.setPassword(encoder.encode(demoPassword));
                 userRepository.save(buyer);
 
                 // Upsert admin
@@ -80,7 +86,7 @@ public class DataSeeder implements CommandLineRunner {
                         u.setRole(User.Role.ADMIN);
                         return u;
                 });
-                admin.setPassword(encoder.encode("password"));
+                admin.setPassword(encoder.encode(demoPassword));
                 userRepository.save(admin);
 
                 // Upsert driver
@@ -91,7 +97,7 @@ public class DataSeeder implements CommandLineRunner {
                         u.setRole(User.Role.DRIVER);
                         return u;
                 });
-                driver.setPassword(encoder.encode("password"));
+                driver.setPassword(encoder.encode(demoPassword));
                 userRepository.save(driver);
 
                 // Ensure at least one shop exists for demo purposes (backend model)

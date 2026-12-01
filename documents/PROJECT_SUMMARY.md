@@ -1,11 +1,11 @@
 # Project Summary — OrionCart
 
 ## Overview
-OrionCart is a hyper-local e-commerce platform composed of a React 19 + Vite frontend and a Java 21 Spring Boot backend. The application connects neighborhood stores directly with local customers within a configurable 0–20 km radius, offering real-time PostGIS-powered discovery, interactive map exploration, server-synchronized carts, a 3-tier fulfillment engine, checkout loyalty point redemption, robust Spring Security 6 stateless JWT protection, Google OAuth2, and email-based OTP password recovery.
+OrionCart is a hyper-local e-commerce platform composed of a React 19 + Vite frontend and a Java 25 Spring Boot backend. The application connects neighborhood stores directly with local customers within a configurable 0–20 km radius, offering real-time PostGIS-powered discovery, interactive map exploration, server-synchronized carts, a 3-tier fulfillment engine, checkout loyalty point redemption, robust Spring Security 6 stateless JWT protection, Google OAuth2, and email-based OTP password recovery.
 
 ## Architecture
 - **Frontend:** React 19 + Vite, Tailwind CSS, Leaflet Maps (`frontend/src`). Runs on Vite dev server (`http://localhost:5173`) and proxies `/api` requests to the backend. Includes Google OAuth (`@react-oauth/google`) and responsive Leaflet discovery map components.
-- **Backend:** Spring Boot 3.2.3 (Java 21), Spring Security 6, Spring Data JPA, Hibernate, JavaMailSender, Flyway Migrations (`backend/src`). REST controllers under `/api`.
+- **Backend:** Spring Boot 3.5.16 (Java 25), Spring Security 6, Spring Data JPA, Hibernate, JavaMailSender, Flyway Migrations (`backend/src`). REST controllers under `/api`.
 - **Database:** PostgreSQL 16 with PostGIS extension (`GEOGRAPHY(Point,4326)`) for production / Supabase; local in-memory H2 database for offline unit testing with automatic Spherical Cosine fallback.
 
 ## Implemented & Verified Capabilities
