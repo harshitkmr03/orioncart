@@ -94,7 +94,7 @@ class Phase2MigrationTest {
     }
 
     @Test
-    void migratesFullV1ToV26FromBlankPostgresDatabase() throws SQLException {
+    void migratesFullV1ToV28FromBlankPostgresDatabase() throws SQLException {
         String url = System.getProperty("phase2.test.jdbcUrl", "");
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 url.startsWith("jdbc:postgresql:"),
@@ -102,20 +102,31 @@ class Phase2MigrationTest {
 
         String username = System.getProperty("phase2.test.username", "postgres");
         String password = System.getProperty("phase2.test.password", "postgres");
-        String schema = "flyway_clean_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String cleanDbName = "flyway_clean_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        int queryIdx = url.indexOf('?');
+        String basePart = queryIdx >= 0 ? url.substring(0, queryIdx) : url;
+        String queryPart = queryIdx >= 0 ? url.substring(queryIdx) : "";
+        int lastSlash = basePart.lastIndexOf('/');
+        String cleanDbUrl = basePart.substring(0, lastSlash + 1) + cleanDbName + queryPart;
 
-        try (Connection connection = DriverManager.getConnection(url, username, password);
-             Statement statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA " + schema);
+        try (Connection adminConn = DriverManager.getConnection(url, username, password);
+             Statement adminStmt = adminConn.createStatement()) {
+            adminStmt.execute("CREATE DATABASE " + cleanDbName);
             try {
-                Flyway.configure()
-                        .dataSource(url, username, password)
-                        .schemas(schema)
+                var result = Flyway.configure()
+                        .dataSource(cleanDbUrl, username, password)
                         .locations("classpath:db/migration")
                         .load()
                         .migrate();
+                org.junit.jupiter.api.Assertions.assertTrue(
+                        result.migrationsExecuted >= 28,
+                        "Expected at least 28 Flyway migrations on a blank database");
             } finally {
-                statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+                try {
+                    adminStmt.execute("DROP DATABASE IF EXISTS " + cleanDbName + " WITH (FORCE)");
+                } catch (SQLException ignored) {
+                    adminStmt.execute("DROP DATABASE IF EXISTS " + cleanDbName);
+                }
             }
         }
     }
