@@ -53,6 +53,8 @@ jobs:
         with:
           context: ./backend
           push: true
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
           tags: |
             ghcr.io/harshitkmr03/orioncart-backend:latest
             ghcr.io/harshitkmr03/orioncart-backend:${{ github.sha }}
@@ -73,6 +75,8 @@ jobs:
         with:
           context: ./frontend
           push: true
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
           tags: |
             ghcr.io/harshitkmr03/orioncart-frontend:latest
             ghcr.io/harshitkmr03/orioncart-frontend:${{ github.sha }}
@@ -88,6 +92,8 @@ jobs:
         with:
           context: ./services/notification-service
           push: true
+          cache-from: type=gha,scope=notification
+          cache-to: type=gha,scope=notification,mode=max
           tags: |
             ghcr.io/harshitkmr03/orioncart-notification-service:latest
             ghcr.io/harshitkmr03/orioncart-notification-service:${{ github.sha }}

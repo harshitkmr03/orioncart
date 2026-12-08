@@ -1,12 +1,15 @@
 FROM maven:3.9.11-eclipse-temurin-25 AS build
 WORKDIR /workspace
 
+# Route Maven Central via Google's GCS mirror to avoid Maven Central 429 rate-limits on shared CI runners
+RUN mkdir -p /root/.m2 && printf '<settings><mirrors><mirror><id>google-maven-central</id><name>GCS Maven Central mirror</name><url>https://maven-central.storage-download.googleapis.com/maven2</url><mirrorOf>central</mirrorOf></mirror></mirrors></settings>\n' > /root/.m2/settings.xml
+
 # Pre-cache dependencies cleanly before copying source
 COPY pom.xml .
-RUN mvn -B dependency:go-offline
+RUN mvn -B -Dmaven.wagon.http.retryHandler.count=5 dependency:go-offline || true
 
 COPY src ./src
-RUN mvn -B -Dmaven.test.skip=true clean package
+RUN mvn -B -Dmaven.test.skip=true -Dmaven.wagon.http.retryHandler.count=5 clean package
 
 FROM eclipse-temurin:25-jre
 WORKDIR /app
