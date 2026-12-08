@@ -66,9 +66,9 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
     Number.isFinite(Number(item.availableStock))
       && (Number(item.availableStock) < 1 || item.quantity > Number(item.availableStock))
   ));
-  const tax = Math.round(subtotal * 0.05); // 5% tax
-  const shipping = subtotal > 0 ? 50 : 0;
-  const total = subtotal + tax + shipping;
+  const tax = Math.round(subtotal * 0.05 * 100) / 100; // 5% tax
+  const shipping = subtotal > 0 ? 15 : 0; // Matches Scheduled Delivery base rate; Self-Collect is free
+  const total = Math.round((subtotal + tax + shipping) * 100) / 100;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -227,9 +227,12 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
                     <span>₹{tax.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between text-gray-600">
-                    <span>Shipping</span>
-                    <span>{shipping === 0 ? 'Free' : `₹${shipping}`}</span>
+                    <span>Delivery (from)</span>
+                    <span>{shipping === 0 ? 'Free' : `₹${shipping.toFixed(2)}`}</span>
                   </div>
+                  <p className="text-xs text-gray-500">
+                    Free Self-Collect pickup or express dispatch selectable at checkout.
+                  </p>
                 </div>
 
                 <div className="flex justify-between items-center mb-6">

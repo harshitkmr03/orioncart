@@ -740,7 +740,7 @@ const SellerDashboard = () => {
                                     )}
                                 </div>
                                 <p className="mt-1 text-xs text-slate-600">
-                                    Deduct walk-in counter sales (`-1 Walk-In`) safely even during store Wi-Fi drops, set per-item offline reserve buffers, and confirm 15-min customer shelf holds.
+                                    Deduct walk-in counter sales (<code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] font-semibold text-slate-800">-1 Walk-In</code>) safely even during store Wi-Fi drops, set per-item offline reserve buffers, and confirm 15-min customer shelf holds.
                                 </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5">

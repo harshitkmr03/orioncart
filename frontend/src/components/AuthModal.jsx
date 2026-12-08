@@ -414,7 +414,7 @@ const AuthModal = ({ isOpen, onClose, onNavigate, initialMode = 'login' }) => {
                     )
                 ) : (
                     /* Login & Register Forms */
-                    <form onSubmit={handleLoginOrRegister} className="p-8 space-y-4">
+                    <form onSubmit={handleLoginOrRegister} className="p-6 space-y-3.5">
                         {mode === 'register' && (
                             <div className="space-y-2">
                                 <label className="text-sm font-medium text-gray-700">Full Name</label>
@@ -511,8 +511,11 @@ const AuthModal = ({ isOpen, onClose, onNavigate, initialMode = 'login' }) => {
                             </div>
                         </div>
 
-                        <div ref={googleBtnRef} className="flex justify-center w-full min-h-[44px]"></div>
-                        {(!googleClientId || !window.google?.accounts?.id) && (
+                        <div
+                            ref={googleBtnRef}
+                            className={googleClientId && typeof window !== 'undefined' && window.google?.accounts?.id ? 'flex justify-center w-full min-h-[44px]' : 'hidden'}
+                        ></div>
+                        {(!googleClientId || typeof window === 'undefined' || !window.google?.accounts?.id) && (
                             <button
                                 type="button"
                                 onClick={handleGoogleClick}
@@ -564,7 +567,7 @@ const AuthModal = ({ isOpen, onClose, onNavigate, initialMode = 'login' }) => {
                 )}
 
                 {/* Footer */}
-                <div className="p-6 bg-gray-50 text-center border-t border-gray-100">
+                <div className="p-4 bg-gray-50 text-center border-t border-gray-100">
                     {mode === 'forgot-password' ? (
                         <button
                             onClick={() => {

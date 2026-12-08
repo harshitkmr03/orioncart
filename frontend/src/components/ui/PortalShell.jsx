@@ -33,11 +33,11 @@ const PortalShell = ({
 
             <div className="container mx-auto px-4 py-6 lg:py-8">
                 {tabs.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start">
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
                         <aside className="min-w-0 lg:sticky lg:top-24">
                             <nav
                                 aria-label={`${title} sections`}
-                                className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-2 lg:shadow-sm"
+                                className="flex flex-wrap gap-2 lg:flex-col lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-2 lg:shadow-sm"
                             >
                                 {tabs.map((tab) => {
                                     const Icon = tab.icon;
@@ -47,7 +47,7 @@ const PortalShell = ({
                                             key={tab.id}
                                             type="button"
                                             onClick={() => onTabChange?.(tab.id)}
-                                            className={`flex shrink-0 items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                                            className={`flex items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition lg:w-full ${
                                                 isActive
                                                     ? 'bg-primary text-white shadow-sm'
                                                     : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:bg-transparent'

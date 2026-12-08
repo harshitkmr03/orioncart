@@ -55,6 +55,7 @@ const CATEGORY_ITEMS = [
 const LandingPage = () => {
     const navigate = useNavigate();
     const shopsRef = React.useRef(null);
+    const filterRef = React.useRef(null);
     const [shops, setShops] = useState([]);
     const [categoryCounts, setCategoryCounts] = useState({});
     const [loading, setLoading] = useState(true);
@@ -65,6 +66,26 @@ const LandingPage = () => {
     useEffect(() => {
         fetchShops();
     }, []);
+
+    useEffect(() => {
+        if (!showFilter) return undefined;
+        const handleOutside = (event) => {
+            if (filterRef.current && !filterRef.current.contains(event.target)) {
+                setShowFilter(false);
+            }
+        };
+        const handleKey = (event) => {
+            if (event.key === 'Escape') {
+                setShowFilter(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        window.addEventListener('keydown', handleKey);
+        return () => {
+            document.removeEventListener('mousedown', handleOutside);
+            window.removeEventListener('keydown', handleKey);
+        };
+    }, [showFilter]);
 
     const fetchShops = async (category = 'All') => {
         setLoading(true);
@@ -212,28 +233,35 @@ const LandingPage = () => {
 
                 {/* Shops Grid */}
                 <section className="animate-slide-up" style={{ animationDelay: '0.4s' }}>
-                    <div ref={shopsRef} className="flex items-center justify-between mb-8">
+                    <div ref={shopsRef} className="relative z-30 flex items-center justify-between mb-8">
                         <h2 className="text-3xl font-bold text-gray-900">Nearby Shops</h2>
-                        <div className="relative">
+                        <div ref={filterRef} className="relative">
                             <button
+                                type="button"
+                                aria-expanded={showFilter}
                                 onClick={() => setShowFilter(f => !f)}
-                                className="flex items-center space-x-2 px-4 py-2 rounded-full border border-gray-200 hover:border-primary hover:text-primary transition-colors"
+                                className="flex items-center space-x-2 px-4 py-2 rounded-full border border-gray-200 bg-white hover:border-primary hover:text-primary transition-colors"
                             >
                                 <Filter className="h-4 w-4" />
-                                <span>Filter</span>
+                                <span>{selectedCategory !== 'All' ? `Filter: ${selectedCategory}` : 'Filter'}</span>
                             </button>
                             {showFilter && (
-                                <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-lg border border-gray-100 z-10 py-2 animate-fade-in">
-                                    <button onClick={() => { setShowFilter(false); navigate('/discover'); }} className="w-full text-left px-4 py-2 hover:bg-gray-50 text-sm font-medium flex items-center gap-2">
+                                <div className="absolute right-0 mt-2 w-52 rounded-xl border border-slate-200 bg-white py-2 shadow-2xl ring-1 ring-slate-900/5 z-50">
+                                    <button
+                                        type="button"
+                                        onClick={() => { handleCategoryClick('All'); setShowFilter(false); }}
+                                        className="w-full text-left px-4 py-2 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-2 border-b border-slate-100 mb-1"
+                                    >
                                         <X size={14} /> Clear filter
                                     </button>
-                                    {['Grocery', 'Dairy', 'Medical', 'Fashion', 'Electronics'].map(cat => (
+                                    {CATEGORY_ITEMS.filter((c) => c.name !== 'All').map((cat) => (
                                         <button
-                                            key={cat}
-                                            onClick={() => { handleCategoryClick(cat); setShowFilter(false); }}
-                                            className={`w-full text-left px-4 py-2 hover:bg-gray-50 text-sm ${selectedCategory === cat ? 'text-primary font-semibold' : ''}`}
+                                            key={cat.name}
+                                            type="button"
+                                            onClick={() => { handleCategoryClick(cat.name); setShowFilter(false); }}
+                                            className={`w-full text-left px-4 py-2 hover:bg-slate-50 text-sm transition-colors ${selectedCategory === cat.name ? 'text-primary font-semibold bg-indigo-50/50' : 'text-slate-700'}`}
                                         >
-                                            {cat}
+                                            {cat.name}
                                         </button>
                                     ))}
                                 </div>

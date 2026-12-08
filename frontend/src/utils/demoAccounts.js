@@ -18,7 +18,7 @@ export const DEMO_ROLES = [
         accentClass: 'border-indigo-200 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100',
         pillClass: 'bg-indigo-100 text-indigo-700',
         summary: 'Browse nearby shops, split-cart checkout, track live driver map, leave reviews & raise disputes.',
-        technicalHighlight: 'Order checkout triggers transactional `order.placed` write into `outbox_events`.',
+        technicalHighlight: 'Order checkout triggers transactional "order.placed" write into "outbox_events".',
     },
     {
         id: 'seller',
@@ -33,7 +33,7 @@ export const DEMO_ROLES = [
         accentClass: 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100',
         pillClass: 'bg-amber-100 text-amber-700',
         summary: 'Update stock inline, CSV bulk import products, manage coupons & dispatch incoming orders.',
-        technicalHighlight: 'Order confirmation & dispatch enqueue async `order.status_updated` events.',
+        technicalHighlight: 'Order confirmation & dispatch enqueue async "order.status_updated" events.',
     },
     {
         id: 'driver',

@@ -195,6 +195,21 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
         return () => document.removeEventListener('mousedown', h);
     }, []);
 
+    // Close modal on Escape key (or close suggestions dropdown first if open)
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key !== 'Escape') return;
+            if (open) {
+                setOpen(false);
+                return;
+            }
+            onClose?.();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, open, onClose]);
+
     if (!isOpen) return null;
 
     const handleSelect = (r) => {

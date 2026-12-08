@@ -352,7 +352,7 @@ const Navbar = ({ onCartClick, cartCount }) => {
 
                             {currentUser ? (
                                 <div className="flex items-center gap-2">
-                                    <span className="max-w-[100px] truncate text-sm font-medium text-gray-700">{currentUser.name || currentUser.username || currentUser.email}</span>
+                                    <span className="max-w-[115px] xl:max-w-[175px] truncate text-sm font-medium text-gray-700">{currentUser.name || currentUser.username || currentUser.email}</span>
                                     <button type="button" onClick={handleLogout} className="whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 transition-colors">Logout</button>
                                 </div>
                             ) : (
@@ -441,7 +441,57 @@ const Navbar = ({ onCartClick, cartCount }) => {
                             {currentUser?.role === 'ADMIN' && (
                                 <Link to="/admin" className="font-medium p-2 text-emerald-700 hover:text-emerald-800">Admin</Link>
                             )}
-                            {currentUser && <div className="font-medium p-2 text-gray-600">Notifications: {unreadCount}</div>}
+                            {currentUser && (
+                                <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsNotificationsOpen((prev) => !prev)}
+                                        className="flex w-full items-center justify-between rounded-lg p-1.5 text-left font-medium text-gray-700 hover:bg-white transition-colors"
+                                    >
+                                        <span className="inline-flex items-center gap-2">
+                                            <Bell size={18} className="text-primary" />
+                                            Notifications
+                                        </span>
+                                        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${unreadCount > 0 ? 'bg-red-500 text-white' : 'bg-gray-200 text-gray-700'}`}>
+                                            {unreadCount}
+                                        </span>
+                                    </button>
+                                    {isNotificationsOpen && (
+                                        <div className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-gray-200 bg-white divide-y divide-gray-100">
+                                            <div className="flex items-center justify-between px-3 py-2 text-xs text-gray-500">
+                                                <span>{unreadCount} unread</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleMarkAllNotificationsRead}
+                                                    className="font-semibold text-primary"
+                                                >
+                                                    Mark all read
+                                                </button>
+                                            </div>
+                                            {loadingNotifications ? (
+                                                <div className="px-3 py-4 text-center text-xs text-gray-500">Loading...</div>
+                                            ) : notifications.length === 0 ? (
+                                                <div className="px-3 py-4 text-center text-xs text-gray-500">You’re all caught up.</div>
+                                            ) : (
+                                                notifications.slice(0, 6).map((notification) => (
+                                                    <button
+                                                        key={notification.id}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            handleOpenNotification(notification);
+                                                            setIsMenuOpen(false);
+                                                        }}
+                                                        className={`block w-full px-3 py-2.5 text-left text-xs transition hover:bg-gray-50 ${notification.read ? 'bg-white' : 'bg-blue-50/40'}`}
+                                                    >
+                                                        <p className="font-semibold text-gray-900">{notification.title}</p>
+                                                        <p className="mt-0.5 text-gray-600 line-clamp-2">{notification.message}</p>
+                                                    </button>
+                                                ))
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             {currentUser ? (
                                 <button onClick={() => { handleLogout(); setIsMenuOpen(false); }} className="flex items-center gap-2 font-medium p-2 hover:text-primary">Logout</button>
                             ) : (

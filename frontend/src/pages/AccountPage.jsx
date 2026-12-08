@@ -195,12 +195,21 @@ export default function AccountPage() {
     }, [loadData]);
 
     useEffect(() => {
-        if (!loading && hash) {
-            const target = document.getElementById(hash.replace('#', ''));
+        const targetHash = hash || window.location.hash;
+        if (loading || !targetHash) return undefined;
+        const targetId = targetHash.replace('#', '');
+        const scrollToSection = () => {
+            const target = document.getElementById(targetId);
             if (target) {
                 target.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
-        }
+        };
+        const rafId = window.requestAnimationFrame(scrollToSection);
+        const timerId = window.setTimeout(scrollToSection, 90);
+        return () => {
+            window.cancelAnimationFrame(rafId);
+            window.clearTimeout(timerId);
+        };
     }, [loading, hash]);
 
     const refreshOrders = useCallback(async () => {

@@ -82,10 +82,20 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
             const user = JSON.parse(localStorage.getItem('user') || '{}');
             setIsAuthed(Boolean(token));
 
+            const rawEmail = typeof user.email === 'string' ? user.email.trim() : '';
+            const rawUsername = typeof user.username === 'string' ? user.username.trim() : '';
+            const resolvedEmail = rawEmail.includes('@')
+                ? rawEmail
+                : rawUsername.includes('@')
+                    ? rawUsername
+                    : (rawEmail || rawUsername)
+                        ? `${rawEmail || rawUsername}@orioncart.local`
+                        : '';
+
             setFormData((prev) => ({
                 ...prev,
                 fullName: user.name || '',
-                email: user.email || user.username || '',
+                email: resolvedEmail,
             }));
 
         } catch (error) {
