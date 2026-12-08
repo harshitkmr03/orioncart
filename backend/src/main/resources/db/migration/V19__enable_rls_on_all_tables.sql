@@ -8,6 +8,7 @@ BEGIN
         SELECT tablename 
         FROM pg_tables 
         WHERE schemaname = 'public'
+          AND tablename NOT IN ('flyway_schema_history', 'spatial_ref_sys')
     ) LOOP
         EXECUTE 'ALTER TABLE public.' || quote_ident(r.tablename) || ' ENABLE ROW LEVEL SECURITY;';
     END LOOP;
