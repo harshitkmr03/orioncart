@@ -1,8 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
     AlertCircle,
-    Camera,
     CheckCircle2,
     Clock,
     Download,
@@ -23,8 +22,8 @@ import {
     Truck,
     X,
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import { addressAPI, cartAPI, disputeAPI, loyaltyAPI, orderAPI, reviewAPI, wishlistAPI } from '../services/api';
+import { addressAPI, cartAPI, disputeAPI, holdsAPI, loyaltyAPI, orderAPI, reviewAPI, wishlistAPI } from '../services/api';
+import { useToast } from '../context/toastStore';
 import {
     buildReorderCartItems,
     formatStatusLabel,
@@ -35,66 +34,12 @@ import {
     isOrderDisputeEligible,
     statusBadgeClass,
 } from '../utils/orderUtils';
+import { downloadInvoice, formatCurrency, formatDateTime, getDisputeDeadline } from '../features/account/invoicePdf';
+import { DisputeCountdown, DisputeModal, ReviewModal } from '../features/account/AccountModals';
+import { handleProductImageError, resolveProductImage } from '../utils/productImages';
+import PortalShell from '../components/ui/PortalShell';
 
 const DriverTrackingMap = lazy(() => import('../components/DriverTrackingMap'));
-
-const DISPUTE_REASONS = [
-    'ITEM_NOT_DELIVERED',
-    'WRONG_ITEM',
-    'DAMAGED',
-    'QUALITY_ISSUE',
-    'OTHER',
-];
-
-/** 24-hour dispute window in milliseconds */
-const DISPUTE_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Returns the deadline Date for raising a dispute.
- * Uses the LATEST available timestamp so the window always starts
- * from when the order was actually completed/collected:
- *   updatedAt  (most accurate — when backend last changed the status)
- *   scheduleTime / scheduledSlot  (when pickup/delivery was due)
- *   createdAt  (last resort)
- */
-const getDisputeDeadline = (order) => {
-    const candidates = [
-        order.updatedAt,
-        order.scheduleTime,
-        order.scheduledSlot,
-        order.createdAt,
-    ].filter(Boolean);
-
-    for (const ts of candidates) {
-        const t = new Date(ts);
-        if (!Number.isNaN(t.getTime())) {
-            return new Date(t.getTime() + DISPUTE_WINDOW_MS);
-        }
-    }
-    // If no timestamp at all, give a 24-hr window from now
-    return new Date(Date.now() + DISPUTE_WINDOW_MS);
-};
-
-/** Formats remaining milliseconds as "Xh Ym" or "Zm" */
-const formatCountdown = (ms) => {
-    if (ms <= 0) return null;
-    const totalSec = Math.floor(ms / 1000);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    if (h > 0) return `${h}h ${m}m`;
-    return `${m}m`;
-};
-
-const formatCurrency = (value) => `Rs. ${Number(value || 0).toFixed(2)}`;
-
-const formatDateTime = (value) => {
-    if (!value) {
-        return 'Recently';
-    }
-
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? 'Recently' : parsed.toLocaleString();
-};
 
 const STEP_ICON_MAP = {
     bag: ShoppingBag,
@@ -110,121 +55,6 @@ const getOrderSteps = (order) =>
         icon: STEP_ICON_MAP[step.iconKey] || ShoppingBag,
     }));
 
-// ─── PDF Invoice generator ────────────────────────────────────────────────────
-const downloadInvoice = (order, userName) => {
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-    const W = 210;
-    const margin = 18;
-    let y = 22;
-
-    // Header
-    doc.setFillColor(15, 98, 254);
-    doc.rect(0, 0, W, 38, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(22);
-    doc.setFont('helvetica', 'bold');
-    doc.text('OrionCart', margin, 16);
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    doc.text('Shop Smarter, Delivered Faster', margin, 23);
-    doc.setFontSize(12);
-    doc.text('INVOICE', W - margin, 16, { align: 'right' });
-    doc.setFontSize(9);
-    doc.text(`Order #${order.id}`, W - margin, 23, { align: 'right' });
-    doc.text(`Date: ${formatDateTime(order.createdAt)}`, W - margin, 29, { align: 'right' });
-
-    y = 50;
-
-    // Billed To
-    doc.setTextColor(30, 30, 30);
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'bold');
-    doc.text('BILLED TO', margin, y);
-    doc.setFont('helvetica', 'normal');
-    doc.text(userName || 'Customer', margin, y + 6);
-    if (order.deliveryAddress) {
-        const lines = doc.splitTextToSize(order.deliveryAddress, 80);
-        doc.text(lines, margin, y + 12);
-    }
-
-    // Status
-    doc.setFont('helvetica', 'bold');
-    doc.text('STATUS', W - margin - 50, y);
-    doc.setFont('helvetica', 'normal');
-    doc.text(formatStatusLabel(getRealOrderStatus(order)), W - margin - 50, y + 6);
-    if (order.fulfillmentType) {
-        doc.text(`Fulfillment: ${formatStatusLabel(order.fulfillmentType)}`, W - margin - 50, y + 12);
-    }
-
-    y += 30;
-
-    // Items table header
-    doc.setFillColor(240, 244, 255);
-    doc.rect(margin, y, W - margin * 2, 8, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text('Item', margin + 2, y + 5.5);
-    doc.text('Qty', W - margin - 44, y + 5.5, { align: 'right' });
-    doc.text('Unit Price', W - margin - 22, y + 5.5, { align: 'right' });
-    doc.text('Total', W - margin, y + 5.5, { align: 'right' });
-    y += 10;
-
-    // Items rows
-    doc.setFont('helvetica', 'normal');
-    (order.items || []).forEach((item, idx) => {
-        if (idx % 2 === 0) {
-            doc.setFillColor(250, 250, 252);
-            doc.rect(margin, y - 1.5, W - margin * 2, 8, 'F');
-        }
-        const name = item.productName || item.name || `Item #${item.id}`;
-        const qty = item.quantity || 1;
-        const price = Number(item.unitPrice || item.price || 0);
-        const lineTotal = price * qty;
-        const truncated = doc.splitTextToSize(name, 100)[0];
-        doc.text(truncated, margin + 2, y + 4);
-        doc.text(String(qty), W - margin - 44, y + 4, { align: 'right' });
-        doc.text(`Rs. ${price.toFixed(2)}`, W - margin - 22, y + 4, { align: 'right' });
-        doc.text(`Rs. ${lineTotal.toFixed(2)}`, W - margin, y + 4, { align: 'right' });
-        y += 8;
-    });
-
-    y += 4;
-
-    // Totals
-    const totals = [
-        ['Subtotal', order.subtotalAmount],
-        ['Tax', order.taxAmount],
-        ['Delivery', order.deliveryCharge],
-        ['Discount', order.discountAmount ? -order.discountAmount : null],
-    ].filter(([, v]) => v != null && Number(v) !== 0);
-
-    totals.forEach(([label, val]) => {
-        doc.setFont('helvetica', 'normal');
-        doc.text(label, W - margin - 40, y);
-        doc.text(`Rs. ${Number(val).toFixed(2)}`, W - margin, y, { align: 'right' });
-        y += 6;
-    });
-
-    // Grand total
-    doc.setDrawColor(15, 98, 254);
-    doc.line(W - margin - 60, y, W - margin, y);
-    y += 4;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text('TOTAL', W - margin - 40, y);
-    doc.text(`Rs. ${Number(order.totalAmount || 0).toFixed(2)}`, W - margin, y, { align: 'right' });
-
-    // Footer
-    y = 275;
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(120, 120, 120);
-    doc.text('Thank you for shopping with OrionCart!', W / 2, y, { align: 'center' });
-    doc.text('For support, contact support@orioncart.in', W / 2, y + 5, { align: 'center' });
-
-    doc.save(`OrionCart-Invoice-${order.id}.pdf`);
-};
-
 const buildCartProduct = (wishlistItem) => ({
     id: wishlistItem.productId,
     name: wishlistItem.productName,
@@ -237,276 +67,6 @@ const buildCartProduct = (wishlistItem) => ({
     quantity: 1,
 });
 
-// ─── Real-time dispute window countdown ──────────────────────────────────────
-const DisputeCountdown = ({ order }) => {
-    const deadline = getDisputeDeadline(order);
-    const deadlineMs = deadline ? deadline.getTime() : null;
-    const [remaining, setRemaining] = useState(() => (deadlineMs ? deadlineMs - Date.now() : -1));
-
-    useEffect(() => {
-        if (!deadlineMs) return;
-        const update = () => setRemaining(deadlineMs - Date.now());
-        const id = setInterval(update, 30_000);
-        return () => clearInterval(id);
-    }, [deadlineMs]);
-
-    if (!deadlineMs || remaining <= 0) return null;
-    const label = formatCountdown(remaining);
-    if (!label) return null;
-
-    return (
-        <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-            <Clock className="h-3 w-3" />
-            {label} left to dispute
-        </span>
-    );
-};
-
-// ─── Review Modal ─────────────────────────────────────────────────────────────
-const ReviewModal = ({ order, onClose, onSubmit, submitting }) => {
-    const [rating, setRating] = useState(0);
-    const [hovered, setHovered] = useState(0);
-    const [comment, setComment] = useState('');
-
-    if (!order) return null;
-
-    // Collect unique shop IDs from items
-    const shopId = (order.items?.[0]?.shopId) || null;
-
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-                <div className="mb-5 flex items-center justify-between">
-                    <div>
-                        <h3 className="text-xl font-bold text-slate-900">Leave a Review</h3>
-                        <p className="mt-1 text-sm text-slate-500">Order #{order.id}</p>
-                    </div>
-                    <button onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
-                        <X className="h-5 w-5" />
-                    </button>
-                </div>
-
-                {/* Star picker */}
-                <div className="mb-5 flex justify-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                        <button
-                            key={star}
-                            type="button"
-                            onMouseEnter={() => setHovered(star)}
-                            onMouseLeave={() => setHovered(0)}
-                            onClick={() => setRating(star)}
-                            className="transition-transform hover:scale-110"
-                        >
-                            <Star
-                                className={`h-9 w-9 ${
-                                    star <= (hovered || rating)
-                                        ? 'fill-amber-400 text-amber-400'
-                                        : 'text-slate-300'
-                                }`}
-                            />
-                        </button>
-                    ))}
-                </div>
-                {rating > 0 && (
-                    <p className="mb-4 text-center text-sm font-medium text-slate-600">
-                        {['', 'Poor', 'Fair', 'Good', 'Great', 'Excellent!'][rating]}
-                    </p>
-                )}
-
-                <textarea
-                    rows={3}
-                    maxLength={300}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="Share your experience (optional)"
-                    className="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
-                />
-
-                <div className="mt-5 flex justify-end gap-3">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        type="button"
-                        disabled={rating === 0 || submitting}
-                        onClick={() => onSubmit({ orderId: order.id, shopId, rating, comment })}
-                        className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
-                    >
-                        {submitting ? 'Submitting...' : 'Submit Review'}
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-};
-
-const DisputeModal = ({ order, onClose, onSubmit, submitting }) => {
-    const [form, setForm] = useState({
-        shopId: '',
-        reason: DISPUTE_REASONS[0],
-        description: '',
-    });
-    const [evidenceImages, setEvidenceImages] = useState([]);
-
-    const handleImageUpload = (e) => {
-        const files = Array.from(e.target.files);
-        if (files.length === 0) return;
-        if (evidenceImages.length + files.length > 3) {
-            alert('You can only upload up to 3 images.');
-            return;
-        }
-
-        files.forEach((file) => {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                setEvidenceImages((prev) => [...prev, event.target.result]);
-            };
-            reader.readAsDataURL(file);
-        });
-        e.target.value = null; // reset input
-    };
-
-    const removeImage = (index) => {
-        setEvidenceImages((prev) => prev.filter((_, i) => i !== index));
-    };
-
-    if (!order) {
-        return null;
-    }
-
-    const shopIds = [...new Set((order.items || []).map((item) => item.shopId).filter(Boolean))];
-    const effectiveShopId = form.shopId || (shopIds.length === 1 ? String(shopIds[0]) : '');
-
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm">
-            <div className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl">
-                <div className="mb-5 flex items-center justify-between">
-                    <div>
-                        <h3 className="text-xl font-bold text-slate-900">Raise a Dispute</h3>
-                        <p className="mt-1 text-sm text-slate-500">Order #{order.id}</p>
-                    </div>
-                    <button onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
-                        <X className="h-5 w-5" />
-                    </button>
-                </div>
-
-                <form
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        onSubmit({
-                            orderId: order.id,
-                            shopId: effectiveShopId ? Number(effectiveShopId) : null,
-                            reason: form.reason,
-                            description: form.description,
-                            evidenceImageUrls: evidenceImages,
-                        });
-                    }}
-                    className="space-y-4"
-                >
-                    {shopIds.length > 1 && (
-                        <div>
-                            <label className="mb-2 block text-sm font-semibold text-slate-900">Shop</label>
-                            <select
-                                value={form.shopId}
-                                onChange={(event) => setForm((prev) => ({ ...prev, shopId: event.target.value }))}
-                                required
-                                className="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
-                            >
-                                <option value="">Select shop</option>
-                                {shopIds.map((shopId) => (
-                                    <option key={shopId} value={shopId}>
-                                        Shop #{shopId}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    )}
-
-                    <div>
-                        <label className="mb-2 block text-sm font-semibold text-slate-900">Reason</label>
-                        <select
-                            value={form.reason}
-                            onChange={(event) => setForm((prev) => ({ ...prev, reason: event.target.value }))}
-                            className="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
-                        >
-                            {DISPUTE_REASONS.map((reason) => (
-                                <option key={reason} value={reason}>
-                                    {formatStatusLabel(reason)}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div>
-                        <label className="mb-2 block text-sm font-semibold text-slate-900">Description</label>
-                        <textarea
-                            rows={4}
-                            maxLength={500}
-                            value={form.description}
-                            onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
-                            className="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
-                            placeholder="Tell us what went wrong."
-                        />
-                    </div>
-
-                    <div>
-                        <label className="mb-2 block text-sm font-semibold text-slate-900">Evidence (Optional)</label>
-                        <div className="flex flex-wrap gap-4">
-                            {evidenceImages.map((src, index) => (
-                                <div key={index} className="relative h-20 w-20 shrink-0 rounded-xl border border-slate-200">
-                                    <img src={src} alt="Evidence" className="h-full w-full rounded-xl object-cover" />
-                                    <button
-                                        type="button"
-                                        onClick={() => removeImage(index)}
-                                        className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-white shadow-sm hover:bg-slate-700"
-                                    >
-                                        <X className="h-3 w-3" />
-                                    </button>
-                                </div>
-                            ))}
-                            {evidenceImages.length < 3 && (
-                                <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 text-slate-500 transition-colors hover:border-primary hover:text-primary">
-                                    <Camera className="h-6 w-6" />
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider">Upload</span>
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        multiple
-                                        className="hidden"
-                                        onChange={handleImageUpload}
-                                    />
-                                </label>
-                            )}
-                        </div>
-                        <p className="mt-2 text-xs text-slate-500">Attach up to 3 photos (e.g., damaged item, wrong product).</p>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={submitting}
-                            className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60"
-                        >
-                            {submitting ? 'Submitting...' : 'Submit Dispute'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    );
-};
-
 export default function AccountPage() {
     const [currentUser, setCurrentUser] = useState(() => {
         try {
@@ -516,8 +76,11 @@ export default function AccountPage() {
         }
     });
     const navigate = useNavigate();
+    const { hash } = useLocation();
+    const toast = useToast();
     const [orders, setOrders] = useState([]);
     const [wishlist, setWishlist] = useState([]);
+    const [holds, setHolds] = useState([]);
     const [addresses, setAddresses] = useState([]);
     const [showAddressForm, setShowAddressForm] = useState(false);
     const [addressForm, setAddressForm] = useState({
@@ -580,7 +143,7 @@ export default function AccountPage() {
 
         try {
             setLoading(true);
-            const [ordersData, wishlistData, loyaltyData, txData, referralData, disputeData, addressData] = await Promise.all([
+            const [ordersData, wishlistData, loyaltyData, txData, referralData, disputeData, addressData, holdsData] = await Promise.all([
                 orderAPI.getOrdersByUser(currentUser.id),
                 wishlistAPI.getMine(),
                 loyaltyAPI.getBalance(),
@@ -588,6 +151,7 @@ export default function AccountPage() {
                 loyaltyAPI.getReferralHistory(),
                 disputeAPI.getMine(),
                 addressAPI.list().catch(() => []),
+                holdsAPI.getMyHolds().catch(() => []),
             ]);
 
             setOrders(Array.isArray(ordersData) ? ordersData : []);
@@ -597,6 +161,7 @@ export default function AccountPage() {
             setReferrals(Array.isArray(referralData) ? referralData : []);
             setDisputes(Array.isArray(disputeData) ? disputeData : []);
             setAddresses(Array.isArray(addressData) ? addressData : []);
+            setHolds(Array.isArray(holdsData) ? holdsData : []);
         } catch (error) {
             console.error('Failed to load account data', error);
         } finally {
@@ -628,6 +193,15 @@ export default function AccountPage() {
     useEffect(() => {
         loadData();
     }, [loadData]);
+
+    useEffect(() => {
+        if (!loading && hash) {
+            const target = document.getElementById(hash.replace('#', ''));
+            if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+    }, [loading, hash]);
 
     const refreshOrders = useCallback(async () => {
         if (!currentUser?.id || !localStorage.getItem('authToken')) return;
@@ -662,7 +236,13 @@ export default function AccountPage() {
     }, [currentUser?.id, hasActiveOrders, refreshOrders]);
 
     const handleCancelOrder = async (orderId) => {
-        if (!window.confirm(`Cancel Order #${orderId}? Any redeemed points and stock will be restored.`)) {
+        const confirmed = await toast.confirm({
+            title: `Cancel Order #${orderId}?`,
+            message: 'Any redeemed loyalty points and reserved stock will be restored automatically.',
+            confirmLabel: 'Cancel Order',
+            tone: 'danger',
+        });
+        if (!confirmed) {
             return;
         }
         try {
@@ -675,8 +255,9 @@ export default function AccountPage() {
             ]);
             setLoyaltyBalance(loyaltyData);
             setTransactions(Array.isArray(txData) ? txData : []);
+            toast.success(`Order #${orderId} cancelled.`);
         } catch (error) {
-            alert(error.message || 'Failed to cancel order');
+            toast.error(error.message || 'Failed to cancel order');
         } finally {
             setCancellingOrderId(null);
         }
@@ -735,7 +316,7 @@ export default function AccountPage() {
                 isDefault: false,
             });
         } catch (err) {
-            alert(err.message || 'Failed to save address');
+            toast.error(err.message || 'Failed to save address');
         } finally {
             setSavingAddress(false);
         }
@@ -746,7 +327,7 @@ export default function AccountPage() {
             await addressAPI.setDefault(addressId);
             setAddresses((prev) => prev.map((a) => ({ ...a, isDefault: a.id === addressId })));
         } catch (err) {
-            alert(err.message || 'Failed to update default address');
+            toast.error(err.message || 'Failed to update default address');
         }
     };
 
@@ -755,7 +336,7 @@ export default function AccountPage() {
             await addressAPI.remove(addressId);
             setAddresses((prev) => prev.filter((a) => a.id !== addressId));
         } catch (err) {
-            alert(err.message || 'Failed to delete address');
+            toast.error(err.message || 'Failed to delete address');
         }
     };
 
@@ -776,7 +357,7 @@ export default function AccountPage() {
             localStorage.setItem('wishlistIds', JSON.stringify((updated || []).map((item) => item.productId)));
             window.dispatchEvent(new CustomEvent('wishlistUpdated', { detail: { productIds: (updated || []).map((item) => item.productId) } }));
         } catch (error) {
-            alert(error.message || 'Failed to remove item from wishlist');
+            toast.error(error.message || 'Failed to remove item from wishlist');
         }
     };
 
@@ -798,7 +379,7 @@ export default function AccountPage() {
             setDisputes((prev) => [created, ...prev]);
             setActiveDisputeOrder(null);
         } catch (error) {
-            alert(error.message || 'Failed to create dispute');
+            toast.error(error.message || 'Failed to create dispute');
         } finally {
             setSubmittingDispute(false);
         }
@@ -812,13 +393,9 @@ export default function AccountPage() {
             setReviewedOrderIds(next);
             localStorage.setItem('reviewedOrderIds', JSON.stringify(next));
             setActiveReviewOrder(null);
+            toast.success('Thanks for sharing your review!');
         } catch (error) {
-            // If backend returns error we still mark as reviewed locally to avoid duplicate tries
-            console.warn('Review submit error:', error.message);
-            const next = [...reviewedOrderIds, orderId];
-            setReviewedOrderIds(next);
-            localStorage.setItem('reviewedOrderIds', JSON.stringify(next));
-            setActiveReviewOrder(null);
+            toast.error(error.message || 'Failed to submit review');
         } finally {
             setSubmittingReview(false);
         }
@@ -841,23 +418,19 @@ export default function AccountPage() {
     }
 
     return (
-        <div className="space-y-8">
-            <section className="rounded-[2rem] bg-gradient-to-br from-slate-950 via-slate-900 to-sky-950 px-6 py-8 text-white shadow-xl md:px-10">
-                <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-                    <div>
-                        <p className="text-sm uppercase tracking-[0.28em] text-sky-200">My Account</p>
-                        <h1 className="mt-3 text-4xl font-bold">{currentUser.name || currentUser.username}</h1>
-                        <p className="mt-3 max-w-2xl text-slate-200">
-                            Orders, saved products, disputes, rewards, and referrals are all connected here now.
-                        </p>
-                    </div>
-                    <div className="rounded-3xl border border-white/10 bg-white/10 p-5 backdrop-blur">
-                        <p className="text-xs uppercase tracking-wide text-slate-300">Referral code</p>
-                        <p className="mt-2 text-2xl font-bold">{loyaltyBalance?.referralCode || currentUser.referralCode || 'Generating...'}</p>
-                        <p className="mt-2 text-sm text-slate-300">Invite a friend and earn loyalty points after their first completed order.</p>
-                    </div>
+        <PortalShell
+            badge="Customer Account"
+            title={currentUser.name || currentUser.username}
+            subtitle="Track live orders, download invoices, manage saved addresses, and redeem loyalty rewards."
+            headerActions={
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Referral Code</p>
+                    <p className="mt-0.5 font-mono text-lg font-bold text-primary">
+                        {loyaltyBalance?.referralCode || currentUser.referralCode || 'Generating...'}
+                    </p>
                 </div>
-            </section>
+            }
+        >
 
             {loading ? (
                 <div className="flex items-center justify-center rounded-[2rem] border border-slate-200 bg-white py-20">
@@ -916,9 +489,39 @@ export default function AccountPage() {
                         </div>
                     </section>
 
+                    {holds.length > 0 && (
+                        <section className="rounded-[2rem] border border-indigo-200 bg-indigo-50/60 p-6 shadow-sm">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-900">15-Min Store Shelf Hold Requests</h2>
+                                    <p className="text-xs text-slate-600">Wait for store confirmation before visiting to avoid wasted trips.</p>
+                                </div>
+                            </div>
+                            <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                {holds.slice(0, 4).map((hold) => (
+                                    <div key={hold.id} className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-100 bg-white px-4 py-3 text-sm">
+                                        <div>
+                                            <p className="font-semibold text-slate-900">{hold.productName} (x{hold.quantity})</p>
+                                            <p className="text-xs text-slate-500">{hold.shopName}</p>
+                                        </div>
+                                        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                                            hold.status === 'CONFIRMED'
+                                                ? 'bg-emerald-100 text-emerald-700'
+                                                : hold.status === 'REJECTED' || hold.status === 'EXPIRED'
+                                                    ? 'bg-rose-100 text-rose-700'
+                                                    : 'bg-amber-100 text-amber-800'
+                                        }`}>
+                                            {formatStatusLabel(hold.status)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+                    )}
+
                     <section className="grid gap-8 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.75fr)]">
                         <div className="space-y-8">
-                            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                            <div id="orders" className="scroll-mt-24 rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
                                 <div className="mb-5 flex items-center justify-between gap-3">
                                     <div>
                                         <h2 className="text-2xl font-bold text-slate-900">Recent Orders</h2>
@@ -1134,7 +737,7 @@ export default function AccountPage() {
                                 )}
                             </div>
 
-                            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                            <div id="wishlist" className="scroll-mt-24 rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
                                 <div className="mb-5 flex items-center justify-between">
                                     <div>
                                         <h2 className="text-2xl font-bold text-slate-900">Saved Products</h2>
@@ -1153,7 +756,8 @@ export default function AccountPage() {
                                             <div key={item.productId} className="rounded-3xl border border-slate-200 p-4">
                                                 <div className="flex gap-4">
                                                     <img
-                                                        src={item.imageUrl || 'https://via.placeholder.com/120'}
+                                                        src={resolveProductImage({ ...item, name: item.productName })}
+                                                        onError={handleProductImageError}
                                                         alt={item.productName}
                                                         className="h-24 w-24 rounded-2xl object-cover"
                                                     />
@@ -1189,7 +793,7 @@ export default function AccountPage() {
                         </div>
 
                         <div className="space-y-8">
-                            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
+                            <div id="rewards" className="scroll-mt-24 rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
                                 <div className="flex items-center gap-3">
                                     <div className="rounded-2xl bg-amber-50 p-3 text-amber-600">
                                         <Gift className="h-6 w-6" />
@@ -1408,6 +1012,6 @@ export default function AccountPage() {
                 onSubmit={handleSubmitReview}
                 submitting={submittingReview}
             />
-        </div>
+        </PortalShell>
     );
 }

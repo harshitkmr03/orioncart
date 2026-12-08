@@ -1,6 +1,24 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Clock3, MapPin, Sparkles, Star } from 'lucide-react';
+import { handleProductImageError } from '../utils/productImages';
+
+const SHOP_CATEGORY_IMAGES = {
+    grocery: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1000&q=80',
+    pharmacy: 'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?auto=format&fit=crop&w=1000&q=80',
+    medical: 'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?auto=format&fit=crop&w=1000&q=80',
+    bakery: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=1000&q=80',
+    dairy: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=1000&q=80',
+    fashion: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1000&q=80',
+    electronics: 'https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=1000&q=80',
+    general: 'https://images.unsplash.com/photo-1578916171728-46686eac8d58?auto=format&fit=crop&w=1000&q=80',
+};
+
+const resolveShopImage = (shop = {}) => {
+    if (shop.image && String(shop.image).trim()) return shop.image;
+    const cat = String(shop.category || '').trim().toLowerCase();
+    return SHOP_CATEGORY_IMAGES[cat] || 'https://images.unsplash.com/photo-1534723452862-4c874018d66d?auto=format&fit=crop&q=80&w=1000';
+};
 
 const ShopCard = ({ shop }) => {
     const distance = typeof shop.distanceKm === 'number'
@@ -26,7 +44,8 @@ const ShopCard = ({ shop }) => {
         >
             <div className="relative h-56 overflow-hidden">
                 <img
-                    src={shop.image || 'https://images.unsplash.com/photo-1534723452862-4c874018d66d?auto=format&fit=crop&q=80&w=1000'}
+                    src={resolveShopImage(shop)}
+                    onError={handleProductImageError}
                     alt={shop.name}
                     className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                 />

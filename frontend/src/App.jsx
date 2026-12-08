@@ -1,26 +1,50 @@
-import React, { useEffect, useCallback, useRef } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect, useCallback, useRef } from 'react';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
-import DiscoveryPage from './pages/DiscoveryPage';
-import ProductListPage from './pages/ProductListPage';
-import ShopDetails from './pages/ShopDetails';
-import SellerDashboard from './pages/SellerDashboard';
-import TestConnection from './pages/TestConnection';
 import CartDrawer from './components/CartDrawer';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
-import CheckoutPage from './pages/CheckoutPage';
-import OrderSuccessPage from './pages/OrderSuccessPage';
-import CartPage from './pages/CartPage';
-import PaymentPage from './pages/PaymentPage';
-import AccountPage from './pages/AccountPage';
-import DriverDashboard from './pages/DriverDashboard';
-import AdminPage from './pages/AdminPage';
+import ProtectedRoute from './components/ProtectedRoute';
+import RecruiterDemoModal from './components/RecruiterDemoModal';
 import { cartAPI } from './services/api';
 
-// ----------------------------------------------------------------
-// Helpers
-// ----------------------------------------------------------------
+// Route-level code splitting to keep the initial bundle lightweight
+const DiscoveryPage = lazy(() => import('./pages/DiscoveryPage'));
+const ProductListPage = lazy(() => import('./pages/ProductListPage'));
+const ShopDetails = lazy(() => import('./pages/ShopDetails'));
+const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
+const CheckoutPage = lazy(() => import('./pages/CheckoutPage'));
+const OrderSuccessPage = lazy(() => import('./pages/OrderSuccessPage'));
+const CartPage = lazy(() => import('./pages/CartPage'));
+const PaymentPage = lazy(() => import('./pages/PaymentPage'));
+const AccountPage = lazy(() => import('./pages/AccountPage'));
+const DriverDashboard = lazy(() => import('./pages/DriverDashboard'));
+const AdminPage = lazy(() => import('./pages/AdminPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
+
+const PageLoader = () => (
+  <div className="flex min-h-[45vh] items-center justify-center" role="status" aria-label="Loading page">
+    <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+  </div>
+);
+
+const ScrollToTop = () => {
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (!hash) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [pathname, hash]);
+  return null;
+};
+
+const AuthRouteLanding = ({ initialMode = 'login' }) => {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('openAuthModal', { detail: { mode: initialMode } }));
+  }, [initialMode]);
+  return <LandingPage />;
+};
+
 const isLoggedIn = () => Boolean(localStorage.getItem('authToken'));
 
 const readLocalCart = () => {
@@ -40,15 +64,9 @@ const writeLocalCart = (items) => {
   }
 };
 
-/**
- * Map server CartItemDTO → client-side cart item shape.
- * The server DTO uses 'name', the localStorage shape also uses 'name',
- * but localStorage items may have either 'id' (product id) or 'productId'.
- * We normalise everything to use 'id' as the cart key.
- */
 const serverItemToLocal = (dto) => ({
-  id: dto.productId,        // use productId as the canonical cart key
-  cartItemId: dto.id,       // cart_item.id for direct mutations
+  id: dto.productId,
+  cartItemId: dto.id,
   name: dto.name,
   description: dto.description,
   imageUrl: dto.imageUrl,
@@ -65,23 +83,15 @@ function App() {
   const [cartItems, setCartItems] = React.useState(readLocalCart);
   const [cartError, setCartError] = React.useState('');
   const [serverCartReady, setServerCartReady] = React.useState(!isLoggedIn());
-  // Track whether we are in server-cart mode (user is logged in)
   const [serverCartMode, setServerCartMode] = React.useState(isLoggedIn());
   const cartReady = !serverCartMode || !isLoggedIn() || serverCartReady;
-  // Prevent race conditions on rapid add clicks
   const pendingRef = useRef(false);
 
-  // ---------------------------------------------------------------
-  // Broadcast helpers
-  // ---------------------------------------------------------------
   const broadcast = useCallback((items) => {
     writeLocalCart(items);
     window.dispatchEvent(new CustomEvent('cartUpdated', { detail: { cart: items } }));
   }, []);
 
-  // ---------------------------------------------------------------
-  // Load cart from server (for logged-in users)
-  // ---------------------------------------------------------------
   const loadServerCart = useCallback(async () => {
     try {
       const response = await cartAPI.getCart();
@@ -134,9 +144,6 @@ function App() {
     }
   }, [loadServerCart, broadcast]);
 
-  // ---------------------------------------------------------------
-  // On mount: hydrate cart from correct source
-  // ---------------------------------------------------------------
   useEffect(() => {
     if (isLoggedIn()) {
       setServerCartMode(true);
@@ -145,11 +152,9 @@ function App() {
       setCartItems(readLocalCart());
     }
 
-    // Sync when another tab changes localStorage
     const onStorage = () => {
       if (!isLoggedIn()) setCartItems(readLocalCart());
     };
-    // Sync when CartPage/CartDrawer fires the internal event
     const onCartUpdated = (e) => {
       const incoming = e?.detail?.cart;
       if (Array.isArray(incoming)) setCartItems(incoming);
@@ -162,19 +167,14 @@ function App() {
     };
   }, [loadServerCart]);
 
-  // ---------------------------------------------------------------
-  // Listen for login / logout events (fired by AuthModal & Navbar)
-  // ---------------------------------------------------------------
   useEffect(() => {
     const onAuthChanged = async (e) => {
       const { token } = e?.detail || {};
 
       if (token) {
-        // User just logged IN — merge guest cart then switch to server mode
         setServerCartMode(true);
         await syncServerCart();
       } else {
-        // User logged OUT — switch back to guest/localStorage mode
         setServerCartMode(false);
         setServerCartReady(true);
         setCartItems([]);
@@ -188,13 +188,6 @@ function App() {
     return () => window.removeEventListener('authChanged', onAuthChanged);
   }, [syncServerCart, broadcast]);
 
-  // ---------------------------------------------------------------
-  // Cart mutations
-  // ---------------------------------------------------------------
-
-  /**
-   * Guest (localStorage) mutation helper.
-   */
   const mutateLocalCart = useCallback((updater) => {
     setCartItems((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
@@ -203,11 +196,6 @@ function App() {
     });
   }, [broadcast]);
 
-  /**
-   * Add product to cart.
-   * Logged-in → POST /api/cart/items, then refresh state from response.
-   * Guest      → localStorage only.
-   */
   const addToCart = useCallback(async (product) => {
     setIsCartOpen(true);
 
@@ -240,9 +228,6 @@ function App() {
     }
   }, [serverCartMode, serverCartReady, mutateLocalCart, broadcast]);
 
-  /**
-   * Update quantity by delta (±1). qty reaching 0 removes the item.
-   */
   const updateQuantity = useCallback(async (productId, delta) => {
     if (serverCartMode && isLoggedIn() && serverCartReady) {
       const current = cartItems.find(i => i.id === productId);
@@ -267,9 +252,6 @@ function App() {
     }
   }, [serverCartMode, serverCartReady, cartItems, mutateLocalCart, broadcast]);
 
-  /**
-   * Remove a specific item by productId.
-   */
   const removeFromCart = useCallback(async (productId) => {
     if (serverCartMode && isLoggedIn() && serverCartReady) {
       try {
@@ -289,9 +271,6 @@ function App() {
     }
   }, [serverCartMode, serverCartReady, mutateLocalCart, broadcast]);
 
-  /**
-   * Clear all cart items.
-   */
   const clearCart = useCallback(async () => {
     if (serverCartMode && isLoggedIn() && serverCartReady) {
       try {
@@ -311,6 +290,7 @@ function App() {
 
   return (
     <Router>
+      <ScrollToTop />
       <div className="min-h-screen bg-gray-50">
         <Navbar onCartClick={() => setIsCartOpen(true)} cartCount={cartItems.reduce((a, b) => a + b.quantity, 0)} />
         <main className="container mx-auto px-4 py-8">
@@ -325,21 +305,83 @@ function App() {
               </div>
             </div>
           )}
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/login" element={<AuthRouteLanding initialMode="login" />} />
+              <Route path="/register" element={<AuthRouteLanding initialMode="register" />} />
               <Route path="/discover" element={<DiscoveryPage />} />
-            <Route path="/products" element={<ProductListPage onAddToCart={addToCart} />} />
-            <Route path="/shop/:id" element={<ShopDetails onAddToCart={addToCart} />} />
-            <Route path="/cart" element={<CartPage items={cartItems} onUpdateQuantity={updateQuantity} onRemove={removeFromCart} onClear={clearCart} onProceed={() => { window.location.href = '/checkout'; }} serverSynced={serverCartMode && isLoggedIn() && serverCartReady} cartReady={cartReady} />} />
-            <Route path="/payment" element={<PaymentPage items={cartItems} clearCart={clearCart} cartReady={cartReady} />} />
-            <Route path="/checkout" element={<CheckoutPage items={cartItems} cartReady={cartReady} />} />
-            <Route path="/order-success" element={<OrderSuccessPage />} />
-            <Route path="/account" element={<AccountPage />} />
-            <Route path="/seller" element={<SellerDashboard />} />
-            <Route path="/driver" element={<DriverDashboard />} />
-            <Route path="/admin" element={<AdminPage />} />
-            <Route path="/test" element={<TestConnection />} />
-          </Routes>
+              <Route
+                path="/products"
+                element={
+                  <ProductListPage
+                    onAddToCart={addToCart}
+                    cartItems={cartItems}
+                    onUpdateQuantity={updateQuantity}
+                  />
+                }
+              />
+              <Route
+                path="/shop/:id"
+                element={
+                  <ShopDetails
+                    onAddToCart={addToCart}
+                    cartItems={cartItems}
+                    onUpdateQuantity={updateQuantity}
+                  />
+                }
+              />
+              <Route
+                path="/cart"
+                element={
+                  <CartPage
+                    items={cartItems}
+                    onUpdateQuantity={updateQuantity}
+                    onRemove={removeFromCart}
+                    onClear={clearCart}
+                    serverSynced={serverCartMode && isLoggedIn() && serverCartReady}
+                    cartReady={cartReady}
+                  />
+                }
+              />
+              <Route path="/checkout" element={<CheckoutPage items={cartItems} cartReady={cartReady} />} />
+              <Route path="/payment" element={<PaymentPage items={cartItems} clearCart={clearCart} cartReady={cartReady} />} />
+              <Route path="/order-success" element={<OrderSuccessPage />} />
+              <Route
+                path="/account"
+                element={
+                  <ProtectedRoute title="Sign in to view your account">
+                    <AccountPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/seller"
+                element={
+                  <ProtectedRoute title="Sign in to access Seller Dashboard">
+                    <SellerDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/driver"
+                element={
+                  <ProtectedRoute allowedRoles={['DRIVER', 'ADMIN']} title="Driver Fleet Sign In">
+                    <DriverDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute allowedRoles={['ADMIN']} title="Admin Governance Sign In">
+                    <AdminPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Suspense>
         </main>
         <CartDrawer
           isOpen={isCartOpen}
@@ -349,6 +391,7 @@ function App() {
           onClear={clearCart}
         />
         <Footer />
+        <RecruiterDemoModal />
       </div>
     </Router>
   );

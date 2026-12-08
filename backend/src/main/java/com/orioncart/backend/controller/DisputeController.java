@@ -11,7 +11,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/disputes")
-@CrossOrigin(origins = "*")
 public class DisputeController {
 
     @Autowired

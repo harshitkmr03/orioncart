@@ -13,6 +13,8 @@ import {
 import FulfillmentSelector from '../components/FulfillmentSelector';
 import { addressAPI, couponAPI, deliveryAPI, loyaltyAPI, shopAPI } from '../services/api';
 import { groupItemsByShop } from '../utils/orderUtils';
+import { handleProductImageError, resolveProductImage } from '../utils/productImages';
+import { useToast } from '../context/toastStore';
 
 const DEMO_LOCATION = {
     lat: 22.7196,
@@ -37,6 +39,7 @@ const DEFAULT_SCHEDULED_SLOTS = [
 
 export default function CheckoutPage({ items = [], cartReady = true }) {
     const navigate = useNavigate();
+    const toast = useToast();
     const formRef = useRef(null);
     const [loading, setLoading] = useState(false);
     const [isAuthed, setIsAuthed] = useState(false);
@@ -420,12 +423,12 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
         }
 
         if ((fulfillmentType === 'PICKUP' || fulfillmentType === 'SCHEDULED') && !selectedSlotId) {
-            alert('Please choose a slot before continuing.');
+            toast.warning('Please choose a slot before continuing.');
             return;
         }
 
         if (fulfillmentType === 'AGENT' && !expressServiceability?.serviceable) {
-            alert('Express delivery is not available for this order.');
+            toast.warning('Express delivery is not available for this order.');
             return;
         }
 
@@ -905,7 +908,8 @@ export default function CheckoutPage({ items = [], cartReady = true }) {
                                 {cartItems.map((item) => (
                                     <div key={item.id} className="mb-4 flex gap-3">
                                         <img
-                                            src={item.imageUrl || item.image || 'https://via.placeholder.com/50'}
+                                            src={resolveProductImage(item)}
+                                            onError={handleProductImageError}
                                             alt={item.name}
                                             className="h-12 w-12 rounded object-cover"
                                         />

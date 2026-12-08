@@ -20,7 +20,6 @@ import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/coupons")
-@CrossOrigin(origins = "*")
 public class CouponController {
 
     @Autowired

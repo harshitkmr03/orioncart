@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CreditCard, Lock, ShieldCheck, Smartphone, Store, Truck, Wallet, Zap } from 'lucide-react';
 import { paymentAPI } from '../services/api';
 import { groupItemsByShop, validateCardLuhn, validateUpiId } from '../utils/orderUtils';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { handleProductImageError, resolveProductImage } from '../utils/productImages';
 
 const composeAddress = (shippingInfo) => {
     const parts = [shippingInfo.address, shippingInfo.city, shippingInfo.state, shippingInfo.zipCode]
@@ -40,6 +42,8 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
     const [paymentError, setPaymentError] = useState('');
     const [razorpaySession, setRazorpaySession] = useState(null);
     const [authorizingRazorpay, setAuthorizingRazorpay] = useState(false);
+
+    useModalAccessibility(Boolean(razorpaySession && !authorizingRazorpay), () => setRazorpaySession(null));
 
     const shopGroups = useMemo(() => groupItemsByShop(cartItems), [cartItems]);
     const isMultiShop = Boolean(checkoutState.isMultiShop) || shopGroups.length > 1;
@@ -477,7 +481,8 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
                                 {cartItems.map((item) => (
                                     <div key={item.id} className="mb-4 flex gap-3">
                                         <img
-                                            src={item.imageUrl || item.image || 'https://via.placeholder.com/50'}
+                                            src={resolveProductImage(item)}
+                                            onError={handleProductImageError}
                                             alt={item.name}
                                             className="h-12 w-12 rounded object-cover"
                                         />
@@ -548,13 +553,18 @@ export default function PaymentPage({ items, clearCart, cartReady = true }) {
             </div>
 
             {razorpaySession && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="razorpay-modal-title"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+                >
                     <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-gray-100 pb-4">
                             <div className="flex items-center gap-2">
                                 <ShieldCheck className="text-indigo-600" size={22} />
                                 <div>
-                                    <h3 className="font-bold text-gray-900">Razorpay Checkout</h3>
+                                    <h3 id="razorpay-modal-title" className="font-bold text-gray-900">Razorpay Checkout</h3>
                                     <p className="text-xs text-gray-500">Order {razorpaySession.rzpOrder.razorpayOrderId}</p>
                                 </div>
                             </div>

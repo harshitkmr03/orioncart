@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Mail, Lock, User, ArrowRight, ArrowLeft, KeyRound, CheckCircle2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, Mail, Lock, User, ArrowRight, ArrowLeft, KeyRound, CheckCircle2, Sparkles } from 'lucide-react';
 import { authAPI } from '../services/api';
+import { useToast } from '../context/toastStore';
+import { DEMO_ROLES, isDemoModeEnabled, loginWithDemoRole } from '../utils/demoAccounts';
 
 const GoogleIcon = () => (
     <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
@@ -11,13 +14,24 @@ const GoogleIcon = () => (
     </svg>
 );
 
-const AuthModal = ({ isOpen, onClose }) => {
+const AuthModal = ({ isOpen, onClose, onNavigate, initialMode = 'login' }) => {
+    const toast = useToast();
     // mode: 'login' | 'register' | 'forgot-password'
-    const [mode, setMode] = useState('login');
+    const [mode, setMode] = useState(initialMode);
     const [forgotStep, setForgotStep] = useState(1); // 1: send otp, 2: verify & reset
     const [loading, setLoading] = useState(false);
+    const [demoLoadingId, setDemoLoadingId] = useState(null);
     const [statusMessage, setStatusMessage] = useState(null);
     const [errorMessage, setErrorMessage] = useState(null);
+    const demoEnabled = isDemoModeEnabled();
+
+    useEffect(() => {
+        if (isOpen) {
+            setMode(initialMode === 'register' ? 'register' : 'login');
+            setStatusMessage(null);
+            setErrorMessage(null);
+        }
+    }, [isOpen, initialMode]);
 
     const [formData, setFormData] = useState({
         name: '',
@@ -116,6 +130,17 @@ const AuthModal = ({ isOpen, onClose }) => {
         }
     };
 
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key === 'Escape') {
+                onClose?.();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, onClose]);
+
     if (!isOpen) return null;
 
     const handleLoginOrRegister = async (e) => {
@@ -161,7 +186,7 @@ const AuthModal = ({ isOpen, onClose }) => {
                     } catch { /* ignore */ }
                 } catch {
                     setMode('login');
-                    alert('Registration successful! Please log in with your credentials.');
+                    toast.success('Registration successful! Please log in with your credentials.');
                 }
             }
             onClose();
@@ -194,6 +219,23 @@ const AuthModal = ({ isOpen, onClose }) => {
         }
     };
 
+    const handleDemoLogin = async (roleConfig) => {
+        resetMessages();
+        setDemoLoadingId(roleConfig.id);
+        try {
+            await loginWithDemoRole(roleConfig);
+            toast.success(`Signed in as Demo ${roleConfig.label}`);
+            onClose?.();
+            if (onNavigate && roleConfig.route) {
+                onNavigate(roleConfig.route);
+            }
+        } catch (err) {
+            setErrorMessage(err?.message || `Failed to sign in as demo ${roleConfig.label}`);
+        } finally {
+            setDemoLoadingId(null);
+        }
+    };
+
     const handleResetPassword = async (e) => {
         e.preventDefault();
         resetMessages();
@@ -211,7 +253,7 @@ const AuthModal = ({ isOpen, onClose }) => {
         setLoading(true);
         try {
             const resp = await authAPI.resetPassword(forgotData.email, forgotData.otp, forgotData.newPassword);
-            alert(resp.message || 'Password reset successfully! Please log in.');
+            toast.success(resp.message || 'Password reset successfully! Please log in.');
             setMode('login');
             setForgotStep(1);
             setFormData(prev => ({ ...prev, email: forgotData.email, password: '' }));
@@ -223,11 +265,18 @@ const AuthModal = ({ isOpen, onClose }) => {
         }
     };
 
-    return (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden relative animate-slide-up">
+    return createPortal(
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="auth-modal-title"
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+        >
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto relative">
                 {/* Close Button */}
                 <button
+                    type="button"
+                    aria-label="Close sign in dialog"
                     onClick={onClose}
                     className="absolute top-4 right-4 p-2 rounded-full hover:bg-gray-100 transition-colors"
                 >
@@ -236,7 +285,7 @@ const AuthModal = ({ isOpen, onClose }) => {
 
                 {/* Header */}
                 <div className="p-8 pb-0 text-center">
-                    <h2 className="text-2xl font-bold text-gray-900">
+                    <h2 id="auth-modal-title" className="text-2xl font-bold text-gray-900">
                         {mode === 'login' && 'Welcome Back'}
                         {mode === 'register' && 'Create Account'}
                         {mode === 'forgot-password' && (forgotStep === 1 ? 'Reset Password' : 'Enter Verification Code')}
@@ -383,43 +432,17 @@ const AuthModal = ({ isOpen, onClose }) => {
                             </div>
                         )}
 
-                        {mode === 'register' && (
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium text-gray-700">Register As</label>
-                                <div className="flex gap-4 items-center">
-                                    <label className="flex items-center gap-2">
-                                        <input
-                                            type="radio"
-                                            name="role"
-                                            value="CONSUMER"
-                                            checked={formData.role === 'CONSUMER'}
-                                            onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                                        />
-                                        <span className="text-sm">Consumer</span>
-                                    </label>
-                                    <label className="flex items-center gap-2">
-                                        <input
-                                            type="radio"
-                                            name="role"
-                                            value="SHOPKEEPER"
-                                            checked={formData.role === 'SHOPKEEPER'}
-                                            onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                                        />
-                                        <span className="text-sm">Shopkeeper</span>
-                                    </label>
-                                </div>
-                            </div>
-                        )}
-
                         <div className="space-y-2">
-                            <label className="text-sm font-medium text-gray-700">Email Address</label>
+                            <label className="text-sm font-medium text-gray-700">
+                                {mode === 'login' ? 'Email or Username' : 'Email Address'}
+                            </label>
                             <div className="relative">
                                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
                                 <input
-                                    type="email"
+                                    type={mode === 'login' ? 'text' : 'email'}
                                     required
                                     className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
-                                    placeholder="you@example.com"
+                                    placeholder={mode === 'login' ? 'you@example.com or buyer' : 'you@example.com'}
                                     value={formData.email}
                                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                                 />
@@ -499,6 +522,44 @@ const AuthModal = ({ isOpen, onClose }) => {
                                 <span>{mode === 'login' ? 'Continue with Google' : 'Sign up with Google'}</span>
                             </button>
                         )}
+
+                        {mode === 'login' && demoEnabled && (
+                            <div className="mt-4 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-3.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+                                        <Sparkles size={13} className="text-indigo-600" />
+                                        Recruiter Quick Demo
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            onClose?.();
+                                            window.dispatchEvent(new CustomEvent('openDemoGuide'));
+                                        }}
+                                        className="text-[11px] font-semibold text-indigo-700 hover:underline"
+                                    >
+                                        Full Walkthrough →
+                                    </button>
+                                </div>
+                                <p className="mt-1 text-[11px] text-slate-600">
+                                    1-click real JWT login (or use custom credentials above).
+                                </p>
+                                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                                    {DEMO_ROLES.map((roleConfig) => (
+                                        <button
+                                            key={roleConfig.id}
+                                            type="button"
+                                            disabled={loading || Boolean(demoLoadingId)}
+                                            onClick={() => handleDemoLogin(roleConfig)}
+                                            className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-semibold transition disabled:opacity-50 ${roleConfig.accentClass}`}
+                                        >
+                                            <span>{demoLoadingId === roleConfig.id ? 'Signing in...' : roleConfig.label}</span>
+                                            <span className="font-mono text-[10px] opacity-75">{roleConfig.username}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </form>
                 )}
 
@@ -531,7 +592,8 @@ const AuthModal = ({ isOpen, onClose }) => {
                     )}
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 

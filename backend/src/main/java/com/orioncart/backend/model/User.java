@@ -33,6 +33,8 @@ public class User {
     @Column(name = "referral_code", unique = true)
     private String referralCode;
 
+    @Column(name = "password_changed_at")
+    private java.time.Instant passwordChangedAt;
 
     @Transient
     private String referredByCode;
@@ -146,6 +148,14 @@ public class User {
 
     public void setReferredByCode(String referredByCode) {
         this.referredByCode = referredByCode;
+    }
+
+    public java.time.Instant getPasswordChangedAt() {
+        return passwordChangedAt;
+    }
+
+    public void setPasswordChangedAt(java.time.Instant passwordChangedAt) {
+        this.passwordChangedAt = passwordChangedAt;
     }
 }
 

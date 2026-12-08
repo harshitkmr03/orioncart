@@ -26,7 +26,7 @@ const DriverTrackingMap = ({ order }) => {
     const center = [driverLat, driverLon];
 
     return (
-        <div className="mt-4 overflow-hidden rounded-2xl border border-indigo-200 bg-white">
+        <div className="relative z-0 mt-4 overflow-hidden rounded-2xl border border-indigo-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 bg-indigo-50/70 px-4 py-2.5 text-xs">
                 <span className="font-semibold text-indigo-900">
                     Live Rider Map {order?.awbNumber ? `• AWB ${order.awbNumber}` : ''}

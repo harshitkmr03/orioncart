@@ -114,7 +114,11 @@ public class CouponService {
         }
 
         couponRepository.findByCodeForUpdate(code.trim()).ifPresent(coupon -> {
-            coupon.setCurrentUses((coupon.getCurrentUses() == null ? 0 : coupon.getCurrentUses()) + 1);
+            int uses = coupon.getCurrentUses() == null ? 0 : coupon.getCurrentUses();
+            if (coupon.getMaxUses() != null && uses >= coupon.getMaxUses()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Coupon usage limit reached");
+            }
+            coupon.setCurrentUses(uses + 1);
             couponRepository.save(coupon);
         });
     }

@@ -114,8 +114,8 @@ public class LoyaltyService {
         );
     }
 
+    @Transactional(readOnly = true)
     public List<LoyaltyTransactionDTO> getTransactions(Long userId) {
-        initializeUserLoyalty(findUser(userId));
         return loyaltyTransactionRepository.findByUser_IdOrderByCreatedAtDesc(userId).stream()
                 .map(tx -> new LoyaltyTransactionDTO(
                         tx.getId(),

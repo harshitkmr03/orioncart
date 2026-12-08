@@ -23,6 +23,8 @@ public class Product {
     private int stockQuantity;
     @Column(name = "low_stock_threshold")
     private Integer lowStockThreshold;
+    @Column(name = "offline_reserve")
+    private Integer offlineReserve = 0;
     @Column(name = "last_stock_update_at")
     private LocalDateTime lastStockUpdateAt;
     @Column(name = "image_url")
@@ -101,6 +103,20 @@ public class Product {
 
     public void setLowStockThreshold(Integer lowStockThreshold) {
         this.lowStockThreshold = lowStockThreshold;
+    }
+
+    public int getOfflineReserve() {
+        return offlineReserve != null ? offlineReserve : 0;
+    }
+
+    public void setOfflineReserve(int offlineReserve) {
+        this.offlineReserve = Math.max(0, offlineReserve);
+    }
+
+    @Transient
+    @JsonProperty("onlineAvailableStock")
+    public int getOnlineAvailableStock() {
+        return Math.max(0, stockQuantity - getOfflineReserve());
     }
 
     public LocalDateTime getLastStockUpdateAt() {

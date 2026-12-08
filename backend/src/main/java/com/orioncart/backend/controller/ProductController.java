@@ -21,7 +21,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/products")
-@CrossOrigin(origins = "*")
 public class ProductController {
     @Autowired
     private ProductService productService;
@@ -59,8 +58,49 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<Product> getAllProducts() {
-        return productService.getAllProducts();
+    public ResponseEntity<List<Product>> getAllProducts(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) Double minPrice,
+            @RequestParam(required = false) Double maxPrice,
+            @RequestParam(required = false) Boolean inStock,
+            @RequestParam(required = false) Boolean onSale,
+            @RequestParam(required = false) String sortBy) {
+        boolean hasFilter = (q != null && !q.isBlank())
+                || (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category.trim()))
+                || minPrice != null
+                || maxPrice != null
+                || Boolean.TRUE.equals(inStock)
+                || Boolean.TRUE.equals(onSale)
+                || (sortBy != null && !sortBy.isBlank() && !"popular".equalsIgnoreCase(sortBy.trim()));
+
+        if (page != null || hasFilter) {
+            int p = Math.max(0, page == null ? 0 : page);
+            int s = Math.min(100, Math.max(1, size == null ? (page != null ? 20 : 100) : size));
+            var result = productService.searchCatalog(
+                    q, category, minPrice, maxPrice, inStock, onSale, sortBy,
+                    org.springframework.data.domain.PageRequest.of(p, s)
+            );
+            return ResponseEntity.ok()
+                    .header("X-Total-Count", String.valueOf(result.getTotalElements()))
+                    .header("X-Total-Pages", String.valueOf(Math.max(1, result.getTotalPages())))
+                    .body(result.getContent());
+        }
+        return ResponseEntity.ok(productService.getAllProducts());
+    }
+
+    @GetMapping("/categories")
+    public List<String> getProductCategories() {
+        return productService.getDistinctCategories();
+    }
+
+    @GetMapping("/{id}/alternatives")
+    public List<Product> getInStockAlternatives(
+            @PathVariable("id") Long id,
+            @RequestParam(defaultValue = "4") int limit) {
+        return productService.getInStockAlternatives(id, limit);
     }
 
     @GetMapping("/shop/{shopId}")
@@ -137,6 +177,38 @@ public class ProductController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quantity is required");
         }
         return productService.quickUpdateStock(id, request.quantity());
+    }
+
+    @PostMapping("/{id}/walk-in-sale")
+    public Product recordWalkInSale(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable("id") Long id,
+            @RequestBody Map<String, Object> body) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        productService.verifyProductOwnership(id, callerId);
+        if (body == null || body.get("delta") == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stock delta is required");
+        }
+        int delta = ((Number) body.get("delta")).intValue();
+        String eventId = body.get("eventId") != null ? body.get("eventId").toString() : null;
+        String reason = body.get("reason") != null ? body.get("reason").toString() : "WALK_IN_SALE";
+        return productService.adjustStockDelta(id, delta, eventId, reason);
+    }
+
+    @PutMapping("/{id}/reserve")
+    public Product updateOfflineReserve(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable("id") Long id,
+            @RequestBody Map<String, Object> body) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        productService.verifyProductOwnership(id, callerId);
+        if (body == null || body.get("offlineReserve") == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "offlineReserve is required");
+        }
+        int reserve = ((Number) body.get("offlineReserve")).intValue();
+        return productService.updateOfflineReserve(id, reserve);
     }
 
     @PostMapping("/{id}/notify-me")

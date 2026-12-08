@@ -5,8 +5,11 @@ import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.ShopRepository;
 import com.orioncart.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,8 +43,16 @@ public class ShopService {
         return shopRepository.save(shop);
     }
 
+    @Transactional(readOnly = true)
     public List<Shop> getAllShops() {
         return enrichShops(shopRepository.findAll());
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Shop> getShopsPage(Pageable pageable) {
+        Page<Shop> page = shopRepository.findAll(pageable);
+        enrichShops(page.getContent());
+        return page;
     }
 
     public List<Shop> getShopsByCategory(String category) {

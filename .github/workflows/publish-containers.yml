@@ -7,15 +7,34 @@ on:
     paths:
       - "backend/**"
       - "frontend/**"
+      - "services/notification-service/**"
       - ".github/workflows/publish-containers.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
+  security-events: write
 
 jobs:
+  verify-backend:
+    uses: ./.github/workflows/backend-ci.yml
+
+  verify-frontend:
+    uses: ./.github/workflows/frontend-ci.yml
+
+  verify-notification-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run notification microservice tests
+        run: npm --prefix services/notification-service test
+
   publish:
+    needs: [verify-backend, verify-frontend, verify-notification-service]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,20 +53,44 @@ jobs:
         with:
           context: ./backend
           push: true
-          tags: ghcr.io/harshitkmr03/orioncart-backend:latest
+          tags: |
+            ghcr.io/harshitkmr03/orioncart-backend:latest
+            ghcr.io/harshitkmr03/orioncart-backend:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Scan backend image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ghcr.io/harshitkmr03/orioncart-backend:${{ github.sha }}
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
 
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
           push: true
-          tags: ghcr.io/harshitkmr03/orioncart-frontend:latest
+          tags: |
+            ghcr.io/harshitkmr03/orioncart-frontend:latest
+            ghcr.io/harshitkmr03/orioncart-frontend:${{ github.sha }}
           build-args: |
             VITE_GOOGLE_MAPS_API_KEY=${{ vars.VITE_GOOGLE_MAPS_API_KEY }}
             VITE_GOOGLE_CLIENT_ID=${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Build and push notification-service
+        uses: docker/build-push-action@v6
+        with:
+          context: ./services/notification-service
+          push: true
+          tags: |
+            ghcr.io/harshitkmr03/orioncart-notification-service:latest
+            ghcr.io/harshitkmr03/orioncart-notification-service:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

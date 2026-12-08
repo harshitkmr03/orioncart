@@ -22,7 +22,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/orders")
-@CrossOrigin(origins = "*")
 public class OrderController {
     private static final Logger log = LoggerFactory.getLogger(OrderController.class);
     @Autowired
@@ -47,46 +46,55 @@ public class OrderController {
     private com.orioncart.backend.service.DispatchService dispatchService;
 
     @PostMapping
-    public ResponseEntity<?> createOrder(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody Order order) {
-        return authService.getUserIdForToken(token)
-                .flatMap(userId -> userService.findById(userId))
-                .map(user -> {
-                    try {
-                        order.setCustomer(user);
-                        Order created = orderService.createOrder(order);
-                        return ResponseEntity.status(HttpStatus.CREATED).body(orderMapper.toDTO(created));
-                    } catch (ResponseStatusException ex) {
-                        throw ex;
-                    } catch (Exception ex) {
-                        log.error("Failed to create order for user {}: {}", user.getId(), ex.getMessage(), ex);
-                        return ResponseEntity.status(500).body(Map.of("message", "Failed to create order", "detail", ex.getMessage()));
-                    }
-                }).orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+    public ResponseEntity<?> createOrder() {
+        return ResponseEntity.status(HttpStatus.GONE)
+                .body(Map.of("message", "Direct order creation is disabled; use /api/payments/* checkout endpoints so pricing and stock are validated server-side."));
     }
 
     @GetMapping("/buyer/{buyerId}")
-    public List<OrderDTO> getOrdersByBuyer(
+    public ResponseEntity<List<OrderDTO>> getOrdersByBuyer(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @PathVariable Long buyerId) {
+            @PathVariable Long buyerId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
         Long callerId = authService.getUserIdForToken(token)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
         if (!buyerId.equals(callerId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only view your own orders");
         }
+        if (page != null) {
+            int p = Math.max(0, page);
+            int s = Math.min(100, Math.max(1, size == null ? 20 : size));
+            var result = orderService.getOrdersByBuyer(buyerId, org.springframework.data.domain.PageRequest.of(p, s));
+            return ResponseEntity.ok()
+                    .header("X-Total-Count", String.valueOf(result.getTotalElements()))
+                    .header("X-Total-Pages", String.valueOf(result.getTotalPages()))
+                    .body(result.getContent().stream().map(orderMapper::toDTO).toList());
+        }
         List<Order> orders = orderService.getOrdersByBuyer(buyerId);
-        return orders.stream().map(orderMapper::toDTO).toList();
+        return ResponseEntity.ok(orders.stream().map(orderMapper::toDTO).toList());
     }
 
     @GetMapping("/shop/{shopId}")
-    public List<OrderDTO> getOrdersByShop(
+    public ResponseEntity<List<OrderDTO>> getOrdersByShop(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @PathVariable Long shopId) {
+            @PathVariable Long shopId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
         Long callerId = authService.getUserIdForToken(token)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
         shopService.verifyOwnership(shopId, callerId);
+        if (page != null) {
+            int p = Math.max(0, page);
+            int s = Math.min(100, Math.max(1, size == null ? 20 : size));
+            var result = orderService.getOrdersByShop(shopId, org.springframework.data.domain.PageRequest.of(p, s));
+            return ResponseEntity.ok()
+                    .header("X-Total-Count", String.valueOf(result.getTotalElements()))
+                    .header("X-Total-Pages", String.valueOf(result.getTotalPages()))
+                    .body(result.getContent().stream().map(orderMapper::toDTO).toList());
+        }
         List<Order> orders = orderService.getOrdersByShop(shopId);
-        return orders.stream().map(orderMapper::toDTO).toList();
+        return ResponseEntity.ok(orders.stream().map(orderMapper::toDTO).toList());
     }
 
     @PutMapping("/{id}/status")
@@ -115,6 +123,19 @@ public class OrderController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
         Order cancelled = orderService.cancelOrderByBuyer(id, callerId);
         return orderMapper.toDTO(cancelled);
+    }
+
+    @PostMapping("/{id}/unavailable-offline")
+    public OrderDTO markUnavailableOffline(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        Long callerId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        Long productId = body != null && body.get("productId") != null
+                ? ((Number) body.get("productId")).longValue()
+                : null;
+        return orderMapper.toDTO(orderService.markItemUnavailableOffline(id, callerId, productId));
     }
 
     @PostMapping("/{id}/dispatch")

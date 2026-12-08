@@ -9,9 +9,10 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/realtime")
-@CrossOrigin(origins = "*")
 public class RealtimeController {
 
     @Autowired
@@ -19,6 +20,14 @@ public class RealtimeController {
 
     @Autowired
     private RealtimeEventService realtimeEventService;
+
+    @PostMapping("/ticket")
+    public Map<String, String> issueStreamTicket(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Long userId = authService.getUserIdForToken(token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+        return Map.of("ticket", authService.createSseTicket(userId));
+    }
 
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamEvents(

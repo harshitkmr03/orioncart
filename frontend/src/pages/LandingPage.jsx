@@ -1,58 +1,64 @@
 import React, { useState, useEffect } from 'react';
-import { Filter, ArrowRight, ShoppingBag, X } from 'lucide-react';
+import { Filter, ArrowRight, X, LayoutGrid, ShoppingBasket, Milk, Pill, Croissant, Shirt, Headphones } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import ShopCard from '../components/ShopCard';
-import HeroCarousel from '../components/HeroCarousel';
 import HeroAnimation from '../components/HeroAnimation';
 import Seo from '../components/Seo';
-import catGrocery from '../assets/category-grocery.svg';
-import catDairy from '../assets/category-dairy.svg';
-import catMedical from '../assets/category-medical.svg';
-import catFashion from '../assets/category-fashion.svg';
-import catElectronics from '../assets/category-electronics.svg';
-import catAll from '../assets/category-all.svg';
+import { ShopCardSkeleton } from '../components/ui/Skeleton';
 import { shopAPI } from '../services/api';
 
-const MOCK_SHOPS = [
+const CATEGORY_ITEMS = [
     {
-        id: 1,
-        name: "Fresh Mart Grocery",
-        category: "Grocery",
-        image: "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=1000",
-        distance: "0.8 km",
-        rating: 4.8
+        name: 'All',
+        tagline: 'Every store',
+        icon: LayoutGrid,
+        iconBg: 'bg-gradient-to-br from-slate-100 to-indigo-100 text-indigo-700 ring-1 ring-indigo-200/70',
     },
     {
-        id: 2,
-        name: "Green Valley Organics",
-        category: "Grocery",
-        image: "https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&q=80&w=1000",
-        distance: "1.2 km",
-        rating: 4.9
+        name: 'Grocery',
+        tagline: 'Daily staples',
+        icon: ShoppingBasket,
+        iconBg: 'bg-gradient-to-br from-emerald-50 to-teal-100 text-emerald-700 ring-1 ring-emerald-200/70',
     },
     {
-        id: 3,
-        name: "City Pharmacy",
-        category: "Medical",
-        image: "https://images.unsplash.com/photo-1631549916768-4119b2e5f926?auto=format&fit=crop&q=80&w=1000",
-        distance: "0.5 km",
-        rating: 4.7
+        name: 'Dairy',
+        tagline: 'Milk & fresh',
+        icon: Milk,
+        iconBg: 'bg-gradient-to-br from-sky-50 to-cyan-100 text-sky-700 ring-1 ring-sky-200/70',
     },
     {
-        id: 4,
-        name: "Daily Needs Supermarket",
-        category: "Grocery",
-        image: "https://images.unsplash.com/photo-1578916171728-46686eac8d58?auto=format&fit=crop&q=80&w=1000",
-        distance: "2.1 km",
-        rating: 4.5
-    }
+        name: 'Pharmacy',
+        tagline: 'Health & care',
+        icon: Pill,
+        iconBg: 'bg-gradient-to-br from-rose-50 to-pink-100 text-rose-600 ring-1 ring-rose-200/70',
+    },
+    {
+        name: 'Bakery',
+        tagline: 'Cakes & bread',
+        icon: Croissant,
+        iconBg: 'bg-gradient-to-br from-amber-50 to-orange-100 text-amber-700 ring-1 ring-amber-200/70',
+    },
+    {
+        name: 'Fashion',
+        tagline: 'Apparel & style',
+        icon: Shirt,
+        iconBg: 'bg-gradient-to-br from-violet-50 to-fuchsia-100 text-violet-700 ring-1 ring-violet-200/70',
+    },
+    {
+        name: 'Electronics',
+        tagline: 'Gadgets & tech',
+        icon: Headphones,
+        iconBg: 'bg-gradient-to-br from-blue-50 to-indigo-100 text-blue-700 ring-1 ring-blue-200/70',
+    },
 ];
 
 const LandingPage = () => {
     const navigate = useNavigate();
     const shopsRef = React.useRef(null);
     const [shops, setShops] = useState([]);
+    const [categoryCounts, setCategoryCounts] = useState({});
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [showFilter, setShowFilter] = useState(false);
 
@@ -62,6 +68,7 @@ const LandingPage = () => {
 
     const fetchShops = async (category = 'All') => {
         setLoading(true);
+        setError(null);
         try {
             let data;
             if (category === 'All') {
@@ -70,19 +77,22 @@ const LandingPage = () => {
                 data = await shopAPI.getShopsByCategory(category);
             }
 
-            if (data && data.length > 0) {
+            if (Array.isArray(data) && data.length > 0) {
                 setShops(data);
+                if (category === 'All') {
+                    const counts = { All: data.length };
+                    data.forEach((shop) => {
+                        const key = shop?.category || 'Other';
+                        counts[key] = (counts[key] || 0) + 1;
+                    });
+                    setCategoryCounts(counts);
+                }
             } else {
-                setShops([]); // Handle empty result
+                setShops([]);
             }
-        } catch {
-            console.warn("Backend error, using mock data fallback");
-            // Simple mock filtering
-            if (category === 'All') {
-                setShops(MOCK_SHOPS);
-            } else {
-                setShops(MOCK_SHOPS.filter(s => s.category === category));
-            }
+        } catch (err) {
+            setShops([]);
+            setError(err?.message || 'Unable to load nearby shops right now.');
         } finally {
             setLoading(false);
         }
@@ -100,67 +110,103 @@ const LandingPage = () => {
                 description="Discover nearby local shops, compare ratings and delivery options, and order from trusted neighborhood sellers."
             />
             {/* Hero Section */}
-            <section className="relative h-[800px] flex items-center justify-center overflow-hidden">
+            <section className="relative min-h-[500px] md:h-[600px] flex items-center justify-center overflow-hidden">
                 <HeroAnimation />
 
-                <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/60 z-0"></div>
+                <div className="absolute inset-0 bg-gradient-to-b from-slate-950/65 via-slate-950/45 to-slate-950/80 z-0"></div>
 
                 <div className="relative z-10 container mx-auto px-4 text-center space-y-6 animate-fade-in">
-                    <div className="inline-block mb-2 px-4 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-white/90 text-sm font-medium tracking-wide uppercase">
-                        Your Neighborhood Marketplace
+                    <div className="inline-flex items-center gap-2 mb-1 px-4 py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs font-semibold tracking-wider uppercase">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                        Hyperlocal Marketplace
                     </div>
-                    <h1 className="text-5xl md:text-7xl lg:text-8xl font-extrabold tracking-tight leading-tight text-white drop-shadow-lg">
+                    <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold tracking-tight leading-tight text-white drop-shadow-lg">
                         Shop Smarter, <br />
-                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-gray-200 to-gray-400">Delivered Faster</span>
+                        <span className="text-white drop-shadow-md">Delivered Faster</span>
                     </h1>
-                    <p className="text-xl md:text-2xl text-gray-100 max-w-2xl mx-auto font-light drop-shadow-md leading-relaxed">
-                        Everything from your favorite nearby shops, brought right to your door.
+                    <p className="text-lg md:text-xl text-white/90 max-w-2xl mx-auto font-normal drop-shadow-md leading-relaxed">
+                        Fresh groceries, pharmacy essentials, bakery favorites &amp; local deals delivered from neighborhood stores.
                     </p>
 
-                    <div className="pt-4">
+                    <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                         <button
+                            type="button"
                             onClick={() => shopsRef.current?.scrollIntoView({ behavior: 'smooth' })}
-                            className="px-8 py-4 bg-white text-gray-900 rounded-full font-bold text-lg hover:bg-gray-100 transition-all transform hover:scale-105 shadow-xl"
+                            className="px-7 py-3.5 bg-white text-slate-900 rounded-full font-bold text-base hover:bg-slate-100 transition-all shadow-xl"
                         >
                             Start Shopping
                         </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/products')}
+                            className="px-7 py-3.5 bg-white/15 text-white border border-white/30 backdrop-blur-md rounded-full font-semibold text-base hover:bg-white/25 transition-all"
+                        >
+                            Browse Catalog
+                        </button>
+                    </div>
+
+                    <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-white/90">
+                        <span className="rounded-full bg-black/35 px-3 py-1 backdrop-blur">15–30 min Express Delivery</span>
+                        <span className="rounded-full bg-black/35 px-3 py-1 backdrop-blur">Self-Collect Store Pickup</span>
+                        <span className="rounded-full bg-black/35 px-3 py-1 backdrop-blur">Multi-Shop Split Checkout</span>
                     </div>
                 </div>
             </section>
 
-            <div className="container mx-auto px-4 space-y-16">
+            <div className="container mx-auto px-4 space-y-14">
                 {/* Categories */}
                 <section className="animate-slide-up" style={{ animationDelay: '0.2s' }}>
-                    <div className="flex items-center justify-between mb-8">
-                        <h2 className="text-3xl font-bold text-gray-900">Shop by Category</h2>
+                    <div className="flex items-center justify-between mb-6">
+                        <div>
+                            <h2 className="text-2xl md:text-3xl font-bold text-slate-900">Shop by Category</h2>
+                            <p className="mt-1 text-sm text-slate-500">Tap a category to filter nearby neighborhood stores</p>
+                        </div>
                         <button
+                            type="button"
                             onClick={() => navigate('/discover')}
-                            className="text-primary font-medium hover:underline flex items-center gap-1"
+                            className="text-primary font-semibold hover:underline flex items-center gap-1 text-sm"
                         >
-                            View All <ArrowRight className="h-4 w-4" />
+                            Explore Map <ArrowRight className="h-4 w-4" />
                         </button>
                     </div>
-                    <div className="flex overflow-x-auto pb-6 gap-4 scrollbar-hide snap-x snap-mandatory">
-                        {[
-                            { name: 'All', img: catAll },
-                            { name: 'Grocery', img: catGrocery },
-                            { name: 'Dairy', img: catDairy },
-                            { name: 'Medical', img: catMedical },
-                            { name: 'Fashion', img: catFashion },
-                            { name: 'Electronics', img: catElectronics }
-                        ].map((cat) => (
-                            <button
-                                key={cat.name}
-                                onClick={() => handleCategoryClick(cat.name)}
-                                className={`group min-w-[140px] p-4 rounded-2xl border transition-all duration-300 flex flex-col items-center gap-3 snap-center ${selectedCategory === cat.name ? 'bg-primary text-white border-primary shadow-lg scale-105' : 'bg-white border-gray-100 hover:border-primary/50 hover:shadow-md'}`}
-                                aria-label={`Category: ${cat.name}`}
-                            >
-                                <div className={`w-16 h-16 rounded-full flex items-center justify-center transition-colors ${selectedCategory === cat.name ? 'bg-white/20' : 'bg-gray-50 group-hover:bg-primary/5'}`}>
-                                    <img src={cat.img} alt={`${cat.name} icon`} className="w-10 h-10 object-contain" />
-                                </div>
-                                <span className={`font-medium ${selectedCategory === cat.name ? 'text-white' : 'text-gray-700'}`}>{cat.name}</span>
-                            </button>
-                        ))}
+                    <div className="flex overflow-x-auto pb-3 sm:pb-0 sm:grid sm:grid-cols-4 lg:grid-cols-7 gap-3 scrollbar-hide snap-x snap-mandatory">
+                        {CATEGORY_ITEMS.map((cat) => {
+                            const Icon = cat.icon;
+                            const isSelected = selectedCategory === cat.name;
+                            const count = categoryCounts[cat.name];
+                            return (
+                                <button
+                                    key={cat.name}
+                                    type="button"
+                                    onClick={() => handleCategoryClick(cat.name)}
+                                    aria-label={`Category: ${cat.name}`}
+                                    aria-pressed={isSelected}
+                                    className={`group min-w-[132px] sm:min-w-0 p-4 rounded-2xl border transition-all duration-200 flex flex-col items-center text-center gap-2.5 snap-center ${
+                                        isSelected
+                                            ? 'bg-gradient-to-br from-primary to-indigo-600 text-white border-primary shadow-lg shadow-primary/20'
+                                            : 'bg-white border-slate-200/90 hover:border-primary/40 hover:shadow-md hover:shadow-slate-200/50'
+                                    }`}
+                                >
+                                    <div
+                                        className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${
+                                            isSelected ? 'bg-white/20 text-white ring-1 ring-white/30' : cat.iconBg
+                                        }`}
+                                    >
+                                        <Icon size={22} strokeWidth={2.1} aria-hidden="true" />
+                                    </div>
+                                    <div>
+                                        <div className={`text-sm font-bold leading-tight ${isSelected ? 'text-white' : 'text-slate-800'}`}>
+                                            {cat.name}
+                                        </div>
+                                        <div className={`mt-0.5 text-[11px] font-medium ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                                            {typeof count === 'number'
+                                                ? `${count} ${count === 1 ? 'store' : 'stores'}`
+                                                : cat.tagline}
+                                        </div>
+                                    </div>
+                                </button>
+                            );
+                        })}
                     </div>
                 </section>
 
@@ -197,9 +243,31 @@ const LandingPage = () => {
 
                     {loading ? (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-                            {[1, 2, 3, 4].map(n => (
-                                <div key={n} className="h-80 bg-gray-100 rounded-2xl animate-pulse"></div>
+                            {[1, 2, 3, 4].map((n) => (
+                                <ShopCardSkeleton key={n} />
                             ))}
+                        </div>
+                    ) : error ? (
+                        <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
+                            <p className="text-base font-semibold text-red-800">{error}</p>
+                            <button
+                                type="button"
+                                onClick={() => fetchShops(selectedCategory)}
+                                className="mt-4 inline-flex items-center rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-700 transition"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    ) : shops.length === 0 ? (
+                        <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center">
+                            <p className="text-gray-700 font-medium">No shops found for this category yet.</p>
+                            <button
+                                type="button"
+                                onClick={() => handleCategoryClick('All')}
+                                className="mt-4 inline-flex items-center rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
+                            >
+                                View all shops
+                            </button>
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">

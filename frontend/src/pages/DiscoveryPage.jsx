@@ -47,8 +47,21 @@ const DiscoveryPage = () => {
     const [selectedCategories, setSelectedCategories] = useState([]);
     const [sortBy, setSortBy] = useState('distance');
     const [minRating, setMinRating] = useState('');
-    const [location, setLocation] = useState(null);
-    const [locationLabel, setLocationLabel] = useState('Locating you...');
+    const [location, setLocation] = useState(() => {
+        try {
+            const raw = localStorage.getItem('selectedLocation');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                const lat = Number(parsed?.lat);
+                const lon = Number(parsed?.lon);
+                if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                    return { lat, lon };
+                }
+            }
+        } catch { /* fallback */ }
+        return { lat: DEMO_LOCATION.lat, lon: DEMO_LOCATION.lon };
+    });
+    const [locationLabel, setLocationLabel] = useState(DEMO_LOCATION.label);
     const [loadingShops, setLoadingShops] = useState(false);
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [refreshingLocation, setRefreshingLocation] = useState(false);
@@ -246,7 +259,7 @@ const DiscoveryPage = () => {
                 <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
                     <div className="max-w-2xl">
                         <p className="text-sm uppercase tracking-[0.28em] text-emerald-200">Discovery</p>
-                        <h1 className="mt-3 text-4xl font-bold leading-tight md:text-5xl">Find nearby shops and the products you need fast.</h1>
+                        <h1 className="mt-3 text-4xl font-bold leading-tight text-white md:text-5xl">Find nearby shops and the products you need fast.</h1>
                         <p className="mt-4 max-w-xl text-base text-slate-200">
                             Search by item, narrow by category, and compare nearby shops by distance and delivery ETA.
                         </p>

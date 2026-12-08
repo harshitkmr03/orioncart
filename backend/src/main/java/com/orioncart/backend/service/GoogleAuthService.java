@@ -12,17 +12,21 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class GoogleAuthService {
     private static final Logger log = LoggerFactory.getLogger(GoogleAuthService.class);
+    private static final Set<String> VALID_ISSUERS = Set.of("accounts.google.com", "https://accounts.google.com");
 
     @Autowired
     private UserRepository userRepository;
@@ -33,15 +37,26 @@ public class GoogleAuthService {
     @Autowired
     private LoyaltyService loyaltyService;
 
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @Autowired(required = false)
     private EmailService emailService;
 
-    private final RestTemplate restTemplate = new RestTemplate();
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final RestTemplate restTemplate;
 
     @Value("${google.client.id:${GOOGLE_CLIENT_ID:}}")
     private String expectedClientId;
+
+    public GoogleAuthService() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(5000);
+        this.restTemplate = new RestTemplate(factory);
+    }
 
     public LoginResponse authenticateWithGoogle(String credential) {
         if (credential == null || credential.isBlank()) {
@@ -49,14 +64,37 @@ public class GoogleAuthService {
         }
 
         try {
-            String verifyUrl = "https://oauth2.googleapis.com/tokeninfo?id_token=" + credential.trim();
-            ResponseEntity<String> response = restTemplate.getForEntity(verifyUrl, String.class);
+            URI verifyUri = UriComponentsBuilder
+                    .fromUriString("https://oauth2.googleapis.com/tokeninfo")
+                    .queryParam("id_token", credential.trim())
+                    .build()
+                    .toUri();
+            ResponseEntity<String> response = restTemplate.getForEntity(verifyUri, String.class);
 
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token");
             }
 
             JsonNode payload = objectMapper.readTree(response.getBody());
+
+            String iss = payload.hasNonNull("iss") ? payload.get("iss").asText() : "";
+            if (!VALID_ISSUERS.contains(iss)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token issuer");
+            }
+
+            boolean emailVerified = payload.hasNonNull("email_verified")
+                    && ("true".equalsIgnoreCase(payload.get("email_verified").asText()) || payload.get("email_verified").asBoolean(false));
+            if (!emailVerified) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google account email is not verified");
+            }
+
+            if (expectedClientId != null && !expectedClientId.isBlank()) {
+                String aud = payload.hasNonNull("aud") ? payload.get("aud").asText() : "";
+                if (!expectedClientId.equals(aud)) {
+                    log.warn("Rejected Google token with mismatched aud: {}", aud);
+                    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google token audience mismatch");
+                }
+            }
 
             String email = payload.hasNonNull("email") ? payload.get("email").asText().toLowerCase().trim() : null;
             if (email == null || email.isBlank()) {
@@ -65,14 +103,6 @@ public class GoogleAuthService {
 
             String name = payload.hasNonNull("name") ? payload.get("name").asText() : email.split("@")[0];
 
-            if (expectedClientId != null && !expectedClientId.isBlank()) {
-                String aud = payload.hasNonNull("aud") ? payload.get("aud").asText() : "";
-                if (!expectedClientId.equals(aud)) {
-                    log.warn("Google token 'aud' ({}) does not match configured google.client.id ({})", aud, expectedClientId);
-                }
-            }
-
-            // Find existing user or auto-register new Google user
             User user = userRepository.findByEmail(email).orElseGet(() -> {
                 log.info("Auto-registering new Google OAuth user: {}", email);
                 User newUser = new User();
@@ -110,7 +140,7 @@ public class GoogleAuthService {
             throw rse;
         } catch (Exception ex) {
             log.error("Failed to authenticate Google token: {}", ex.getMessage());
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Failed to verify Google token: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Failed to verify Google token");
         }
     }
 }

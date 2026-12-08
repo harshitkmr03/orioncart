@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, ShoppingCart, User, Search, ArrowRight, MapPin, Menu, X } from 'lucide-react';
+import { Bell, ShoppingCart, User, Search, ArrowRight, MapPin, Menu, X, Sparkles } from 'lucide-react';
 import AuthModal from './AuthModal';
-import LocationModal from './LocationModal';
 import { notificationAPI, realtimeAPI } from '../services/api';
+import { isDemoModeEnabled } from '../utils/demoAccounts';
+
+const LocationModal = lazy(() => import('./LocationModal'));
 
 const formatNotificationTime = (value) => {
     if (!value) {
@@ -22,6 +24,7 @@ const formatNotificationTime = (value) => {
 const Navbar = ({ onCartClick, cartCount }) => {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [isAuthOpen, setIsAuthOpen] = useState(false);
+    const [authInitialMode, setAuthInitialMode] = useState('login');
     const [isLocationOpen, setIsLocationOpen] = useState(false);
     const [location, setLocation] = useState('Select Location');
     const [currentUser, setCurrentUser] = useState(null);
@@ -40,8 +43,12 @@ const Navbar = ({ onCartClick, cartCount }) => {
         } catch (e) {
             console.warn('Failed to parse user from localStorage', e);
         }
-        // listen for global requests to open auth modal (e.g., from CartDrawer)
-        const handler = () => setIsAuthOpen(true);
+        // listen for global requests to open auth modal (e.g., from CartDrawer or /login route)
+        const handler = (event) => {
+            const requestedMode = event?.detail?.mode;
+            setAuthInitialMode(requestedMode === 'register' ? 'register' : 'login');
+            setIsAuthOpen(true);
+        };
         window.addEventListener('openAuthModal', handler);
         // listen for auth changes (login/register)
         const authHandler = (e) => {
@@ -112,7 +119,6 @@ const Navbar = ({ onCartClick, cartCount }) => {
         };
 
         loadNotifications();
-        const intervalId = window.setInterval(loadNotifications, 30000);
         const unsubscribeRealtime = realtimeAPI.subscribe((eventType, payload) => {
             if (cancelled) return;
             if (eventType === 'notification' && payload && payload.id) {
@@ -134,7 +140,6 @@ const Navbar = ({ onCartClick, cartCount }) => {
 
         return () => {
             cancelled = true;
-            window.clearInterval(intervalId);
             unsubscribeRealtime();
         };
     }, [currentUser]);
@@ -186,25 +191,25 @@ const Navbar = ({ onCartClick, cartCount }) => {
     return (
         <>
             <nav className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-gray-100">
-                <div className="container mx-auto px-4 h-20 flex items-center justify-between gap-4">
+                <div className="container mx-auto px-4 h-20 flex items-center justify-between gap-3">
                     {/* Logo */}
-                    <Link to="/" className="text-2xl font-bold bg-gradient-to-r from-primary to-secondary bg-clip-text text-transparent">
+                    <Link to="/" className="shrink-0 text-2xl font-bold bg-gradient-to-r from-primary to-secondary bg-clip-text text-transparent">
                         OrionCart
                     </Link>
 
                     {/* Location Selector */}
                     <button
                         onClick={() => setIsLocationOpen(true)}
-                        className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-gray-50 hover:bg-gray-100 text-sm font-medium text-gray-700 transition-colors border border-gray-200"
+                        className="hidden lg:flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-full bg-gray-50 hover:bg-gray-100 text-sm font-medium text-gray-700 transition-colors border border-gray-200"
                     >
-                        <MapPin size={16} className="text-primary" />
-                        <span className="max-w-[150px] truncate">{location}</span>
+                        <MapPin size={15} className="text-primary shrink-0" />
+                        <span className="max-w-[105px] xl:max-w-[130px] truncate">{location}</span>
                     </button>
 
 
 
                     {/* Search Bar */}
-                    <div className="hidden md:flex flex-1 max-w-xl mx-4 relative group">
+                    <div className="hidden lg:flex flex-1 min-w-[170px] max-w-xs xl:max-w-sm mx-1 relative group">
                         <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
                             <Search className="h-5 w-5 text-gray-400 group-focus-within:text-primary transition-colors" />
                         </div>
@@ -217,44 +222,57 @@ const Navbar = ({ onCartClick, cartCount }) => {
                             className="w-full pl-10 pr-20 py-2.5 bg-gray-50 border border-gray-200 rounded-full focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                         />
                         {searchQuery && (
-                            <button onClick={() => setSearchQuery('')} className="absolute right-10 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 transition-colors">
+                            <button type="button" aria-label="Clear search" onClick={() => setSearchQuery('')} className="absolute right-10 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 transition-colors">
                                 <X size={16} />
                             </button>
                         )}
-                        <button onClick={handleSearch} className="absolute right-1.5 top-1.5 p-1.5 bg-primary text-white rounded-full hover:bg-primary/90 transition-colors shadow-sm">
+                        <button type="button" aria-label="Search marketplace" onClick={handleSearch} className="absolute right-1.5 top-1.5 p-1.5 bg-primary text-white rounded-full hover:bg-primary/90 transition-colors shadow-sm">
                             <ArrowRight size={16} />
                         </button>
                     </div>
 
                     {/* Desktop Actions */}
-                    <div className="hidden md:flex items-center gap-6">
-                        <Link to="/discover" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">
+                    <div className="hidden lg:flex shrink-0 items-center gap-3 xl:gap-3.5">
+                        <Link to="/discover" className="whitespace-nowrap text-sm font-medium text-gray-600 hover:text-primary transition-colors">
                             Discover
                         </Link>
 
                         {currentUser && (
-                            <Link to="/account" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">
-                                My Account
+                            <Link to="/account" className="whitespace-nowrap text-sm font-medium text-gray-600 hover:text-primary transition-colors">
+                                Account
                             </Link>
                         )}
 
                         {(currentUser?.role === 'DRIVER' || currentUser?.role === 'ADMIN') && (
-                            <Link to="/driver" className="text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors">
-                                Driver Fleet
+                            <Link to="/driver" className="whitespace-nowrap text-sm font-medium text-indigo-600 hover:text-indigo-700 transition-colors">
+                                Fleet
                             </Link>
                         )}
 
                         {currentUser?.role === 'ADMIN' && (
-                            <Link to="/admin" className="text-sm font-medium text-emerald-700 hover:text-emerald-800 transition-colors">
+                            <Link to="/admin" className="whitespace-nowrap text-sm font-medium text-emerald-700 hover:text-emerald-800 transition-colors">
                                 Admin
                             </Link>
                         )}
 
-                        <Link to="/seller" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">
-                            Become a Seller
-                        </Link>
+                        {isDemoModeEnabled() && (
+                            <button
+                                type="button"
+                                onClick={() => window.dispatchEvent(new CustomEvent('openDemoGuide'))}
+                                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                            >
+                                <Sparkles size={13} />
+                                Demo Tour
+                            </button>
+                        )}
 
-                        <div className="flex items-center gap-3">
+                        {(!currentUser || currentUser.role === 'CUSTOMER' || currentUser.role === 'SHOPKEEPER') && (
+                            <Link to="/seller" className="whitespace-nowrap text-sm font-medium text-gray-600 hover:text-primary transition-colors">
+                                {currentUser?.role === 'SHOPKEEPER' ? 'Seller Hub' : 'Become a Seller'}
+                            </Link>
+                        )}
+
+                        <div className="flex items-center gap-2">
                             {currentUser && (
                                 <div className="relative">
                                     <button
@@ -319,6 +337,8 @@ const Navbar = ({ onCartClick, cartCount }) => {
                             )}
 
                             <button
+                                type="button"
+                                aria-label="Open cart"
                                 onClick={() => onCartClick ? onCartClick() : navigate('/cart')}
                                 className="relative p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
                             >
@@ -331,12 +351,14 @@ const Navbar = ({ onCartClick, cartCount }) => {
                             </button>
 
                             {currentUser ? (
-                                <div className="flex items-center gap-3">
-                                    <span className="text-sm font-medium text-gray-700">{currentUser.name || currentUser.username || currentUser.email}</span>
-                                    <button onClick={handleLogout} className="p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors">Logout</button>
+                                <div className="flex items-center gap-2">
+                                    <span className="max-w-[100px] truncate text-sm font-medium text-gray-700">{currentUser.name || currentUser.username || currentUser.email}</span>
+                                    <button type="button" onClick={handleLogout} className="whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 transition-colors">Logout</button>
                                 </div>
                             ) : (
                                 <button
+                                    type="button"
+                                    aria-label="Sign in"
                                     onClick={() => setIsAuthOpen(true)}
                                     className="p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
                                 >
@@ -346,18 +368,35 @@ const Navbar = ({ onCartClick, cartCount }) => {
                         </div>
                     </div>
 
-                    {/* Mobile Menu Button */}
-                    <button
-                        className="md:hidden p-2 text-gray-600"
-                        onClick={() => setIsMenuOpen(!isMenuOpen)}
-                    >
-                        {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
-                    </button>
+                    {/* Mobile Actions */}
+                    <div className="flex items-center gap-2 lg:hidden">
+                        <button
+                            type="button"
+                            aria-label="Open cart"
+                            onClick={() => onCartClick ? onCartClick() : navigate('/cart')}
+                            className="relative p-2 text-gray-600"
+                        >
+                            <ShoppingCart size={22} />
+                            {cartCount > 0 && (
+                                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-white">
+                                    {cartCount}
+                                </span>
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            aria-label={isMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                            className="p-2 text-gray-600"
+                            onClick={() => setIsMenuOpen(!isMenuOpen)}
+                        >
+                            {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Mobile Menu */}
                 {isMenuOpen && (
-                    <div className="md:hidden absolute top-full left-0 right-0 bg-white border-b border-gray-100 p-4 shadow-lg animate-slide-down">
+                    <div className="lg:hidden absolute top-full left-0 right-0 bg-white border-b border-gray-100 p-4 shadow-lg animate-slide-down">
                         <div className="flex flex-col gap-4">
                             <div className="relative">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
@@ -381,6 +420,19 @@ const Navbar = ({ onCartClick, cartCount }) => {
                                 <span className="font-medium">{location}</span>
                             </button>
                             <Link to="/seller" className="font-medium p-2 hover:text-primary">Become a Seller</Link>
+                            {isDemoModeEnabled() && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        window.dispatchEvent(new CustomEvent('openDemoGuide'));
+                                        setIsMenuOpen(false);
+                                    }}
+                                    className="flex items-center gap-2 rounded-xl bg-indigo-50 p-2.5 text-left font-semibold text-indigo-700"
+                                >
+                                    <Sparkles size={18} />
+                                    Recruiter Demo Tour
+                                </button>
+                            )}
                             <Link to="/discover" className="font-medium p-2 hover:text-primary">Discover</Link>
                             {currentUser && <Link to="/account" className="font-medium p-2 hover:text-primary">My Account</Link>}
                             {(currentUser?.role === 'DRIVER' || currentUser?.role === 'ADMIN') && (
@@ -409,17 +461,21 @@ const Navbar = ({ onCartClick, cartCount }) => {
                 )}
             </nav>
 
-            <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
-            <LocationModal
-                isOpen={isLocationOpen}
-                onClose={() => setIsLocationOpen(false)}
-                onSelect={(loc) => {
-                    try {
-                        setLocation(loc.displayName);
-                        window.dispatchEvent(new CustomEvent('locationChanged', { detail: loc }));
-                    } catch { /* ignore */ }
-                }}
-            />
+            <AuthModal isOpen={isAuthOpen} initialMode={authInitialMode} onClose={() => setIsAuthOpen(false)} onNavigate={(path) => navigate(path)} />
+            {isLocationOpen && (
+                <Suspense fallback={null}>
+                    <LocationModal
+                        isOpen={isLocationOpen}
+                        onClose={() => setIsLocationOpen(false)}
+                        onSelect={(loc) => {
+                            try {
+                                setLocation(loc.displayName);
+                                window.dispatchEvent(new CustomEvent('locationChanged', { detail: loc }));
+                            } catch { /* ignore */ }
+                        }}
+                    />
+                </Suspense>
+            )}
         </>
     );
 };

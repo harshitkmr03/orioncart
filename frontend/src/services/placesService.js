@@ -55,6 +55,9 @@ export function loadGoogleMaps() {
             reject(err);
         };
         document.head.appendChild(script);
+    }).catch((err) => {
+        googleMapsPromise = null;
+        throw err;
     });
 
     return googleMapsPromise;

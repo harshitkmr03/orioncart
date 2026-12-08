@@ -34,6 +34,7 @@ public class OrderDTO {
     private Double driverLatitude;
     private Double driverLongitude;
     private LocalDateTime dispatchedAt;
+    private String shopName;
     private String status;
     private List<OrderItemDTO> items;
 
@@ -275,6 +276,14 @@ public class OrderDTO {
 
     public void setDispatchedAt(LocalDateTime dispatchedAt) {
         this.dispatchedAt = dispatchedAt;
+    }
+
+    public String getShopName() {
+        return shopName;
+    }
+
+    public void setShopName(String shopName) {
+        this.shopName = shopName;
     }
 
     public String getStatus() {

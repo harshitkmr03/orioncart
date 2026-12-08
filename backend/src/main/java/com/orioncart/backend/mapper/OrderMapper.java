@@ -54,6 +54,13 @@ public class OrderMapper {
         } else {
             List<OrderItemDTO> itemDTOs = items.stream().map(this::toItemDTO).collect(Collectors.toList());
             dto.setItems(itemDTOs);
+            String resolvedShopName = items.stream()
+                    .map(OrderItem::getProduct)
+                    .filter(p -> p != null && p.getShop() != null && p.getShop().getName() != null)
+                    .map(p -> p.getShop().getName())
+                    .findFirst()
+                    .orElse(null);
+            dto.setShopName(resolvedShopName);
         }
 
         return dto;

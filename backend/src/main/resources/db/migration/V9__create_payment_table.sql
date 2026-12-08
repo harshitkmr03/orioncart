@@ -1,6 +1,6 @@
 -- Payments table for tracking payment intents and status
 CREATE TABLE IF NOT EXISTS payment (
-  id SERIAL PRIMARY KEY,
+  id BIGSERIAL PRIMARY KEY,
   order_id BIGINT,
   amount_cents BIGINT NOT NULL,
   currency VARCHAR(8) NOT NULL DEFAULT 'INR',

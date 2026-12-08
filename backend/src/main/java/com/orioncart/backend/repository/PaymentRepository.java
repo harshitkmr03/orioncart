@@ -8,4 +8,5 @@ import java.util.Optional;
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findFirstByOrderIdOrderByCreatedAtDesc(Long orderId);
     Optional<Payment> findByProviderPaymentId(String providerPaymentId);
+    boolean existsByProviderPaymentIdStartingWith(String prefix);
 }

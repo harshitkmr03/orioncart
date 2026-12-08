@@ -1,14 +1,18 @@
 package com.orioncart.backend.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orioncart.backend.dto.CodPaymentRequest;
 import com.orioncart.backend.dto.OrderDTO;
 import com.orioncart.backend.dto.PaymentRequest;
 import com.orioncart.backend.dto.PaymentWebhookRequest;
 import com.orioncart.backend.dto.RazorpayVerifyRequest;
 import com.orioncart.backend.dto.SplitCheckoutRequest;
 import com.orioncart.backend.dto.UpiPaymentRequest;
-import com.orioncart.backend.dto.CodPaymentRequest;
 import com.orioncart.backend.mapper.OrderMapper;
+import com.orioncart.backend.model.CheckoutIdempotency;
 import com.orioncart.backend.model.Order;
+import com.orioncart.backend.model.User;
+import com.orioncart.backend.repository.CheckoutIdempotencyRepository;
 import com.orioncart.backend.service.AuthService;
 import com.orioncart.backend.service.PaymentService;
 import com.orioncart.backend.service.UserService;
@@ -18,16 +22,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/payments")
-@CrossOrigin(origins = "*")
 public class PaymentController {
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
     private static final Pattern UPI_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$");
@@ -44,8 +48,15 @@ public class PaymentController {
     @Autowired
     private OrderMapper orderMapper;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private CheckoutIdempotencyRepository checkoutIdempotencyRepository;
+
     @PostMapping("/charge")
     public ResponseEntity<?> charge(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                    @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                     @RequestBody PaymentRequest req) {
         if (req == null || req.getOrder() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Missing order payload"));
@@ -78,18 +89,17 @@ public class PaymentController {
             return ResponseEntity.badRequest().body(Map.of("message", "Card expired"));
         }
 
-        Order order = req.getOrder();
-        return authService.getUserIdForToken(token)
-                .flatMap(userId -> userService.findById(userId))
-                .map(user -> {
-                    order.setCustomer(user);
-                    Order created = paymentService.processPaymentAndCreateOrder(order, "CARD", null);
-                    return ResponseEntity.ok((Object) orderMapper.toDTO(created));
-                }).orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+        return executeIdempotentCheckout(token, idempotencyKey, "charge", user -> {
+            Order order = req.getOrder();
+            order.setCustomer(user);
+            Order created = paymentService.processPaymentAndCreateOrder(order, "CARD", null);
+            return orderMapper.toDTO(created);
+        });
     }
 
     @PostMapping("/upi")
     public ResponseEntity<?> chargeUpi(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                       @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                        @RequestBody UpiPaymentRequest req) {
         if (req == null || req.getOrder() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Missing order payload"));
@@ -105,35 +115,33 @@ public class PaymentController {
                     .body(Map.of("message", "UPI payment authorization declined"));
         }
 
-        Order order = req.getOrder();
-        return authService.getUserIdForToken(token)
-                .flatMap(userId -> userService.findById(userId))
-                .map(user -> {
-                    order.setCustomer(user);
-                    Order created = paymentService.processPaymentAndCreateOrder(order, "UPI", req.getTransactionId());
-                    return ResponseEntity.ok((Object) orderMapper.toDTO(created));
-                }).orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+        return executeIdempotentCheckout(token, idempotencyKey, "upi", user -> {
+            Order order = req.getOrder();
+            order.setCustomer(user);
+            Order created = paymentService.processPaymentAndCreateOrder(order, "UPI", req.getTransactionId());
+            return orderMapper.toDTO(created);
+        });
     }
 
     @PostMapping("/cod")
     public ResponseEntity<?> codOrder(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                      @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                       @RequestBody CodPaymentRequest req) {
         if (req == null || req.getOrder() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Missing order payload"));
         }
 
-        Order order = req.getOrder();
-        return authService.getUserIdForToken(token)
-                .flatMap(userId -> userService.findById(userId))
-                .map(user -> {
-                    order.setCustomer(user);
-                    Order created = paymentService.processPaymentAndCreateOrder(order, "COD", null);
-                    return ResponseEntity.ok((Object) orderMapper.toDTO(created));
-                }).orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+        return executeIdempotentCheckout(token, idempotencyKey, "cod", user -> {
+            Order order = req.getOrder();
+            order.setCustomer(user);
+            Order created = paymentService.processPaymentAndCreateOrder(order, "COD", null);
+            return orderMapper.toDTO(created);
+        });
     }
 
     @PostMapping("/split-checkout")
     public ResponseEntity<?> splitCheckout(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                           @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                            @RequestBody SplitCheckoutRequest req) {
         if (req == null || req.getOrder() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Missing order payload"));
@@ -164,21 +172,19 @@ public class PaymentController {
             }
         }
 
-        return authService.getUserIdForToken(token)
-                .flatMap(userService::findById)
-                .<ResponseEntity<?>>map(user -> {
-                    Order baseOrder = req.getOrder();
-                    baseOrder.setCustomer(user);
-                    List<Order> created = paymentService.processSplitCheckout(baseOrder, method, req.getTransactionId());
-                    List<OrderDTO> dtos = created.stream().map(orderMapper::toDTO).toList();
-                    double combinedTotal = dtos.stream().mapToDouble(OrderDTO::getTotalAmount).sum();
-                    return ResponseEntity.ok(Map.of(
-                            "orders", dtos,
-                            "primaryOrderId", dtos.getFirst().getId(),
-                            "splitCount", dtos.size(),
-                            "totalAmount", Math.round(combinedTotal * 100.0) / 100.0
-                    ));
-                }).orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+        return executeIdempotentCheckout(token, idempotencyKey, "split-checkout", user -> {
+            Order baseOrder = req.getOrder();
+            baseOrder.setCustomer(user);
+            List<Order> created = paymentService.processSplitCheckout(baseOrder, method, req.getTransactionId());
+            List<OrderDTO> dtos = created.stream().map(orderMapper::toDTO).toList();
+            double combinedTotal = dtos.stream().mapToDouble(OrderDTO::getTotalAmount).sum();
+            return Map.of(
+                    "orders", dtos,
+                    "primaryOrderId", dtos.getFirst().getId(),
+                    "splitCount", dtos.size(),
+                    "totalAmount", Math.round(combinedTotal * 100.0) / 100.0
+            );
+        });
     }
 
     @PostMapping("/razorpay/create-order")
@@ -186,7 +192,7 @@ public class PaymentController {
                                                  @RequestBody Map<String, Object> payload) {
         return authService.getUserIdForToken(token)
                 .<ResponseEntity<?>>map(userId -> {
-                    Order order = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+                    Order order = objectMapper.convertValue(
                             payload != null && payload.containsKey("order") ? payload.get("order") : payload,
                             Order.class
                     );
@@ -207,6 +213,7 @@ public class PaymentController {
 
     @PostMapping("/razorpay/verify")
     public ResponseEntity<?> verifyRazorpayPayment(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                                   @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                                    @RequestBody RazorpayVerifyRequest req) {
         if (req == null || req.getOrder() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Missing order payload"));
@@ -217,33 +224,69 @@ public class PaymentController {
                     .body(Map.of("message", "Invalid Razorpay payment signature"));
         }
 
-        return authService.getUserIdForToken(token)
-                .flatMap(userService::findById)
-                .<ResponseEntity<?>>map(user -> {
-                    Order baseOrder = req.getOrder();
-                    baseOrder.setCustomer(user);
-                    List<Order> created = paymentService.processSplitCheckout(baseOrder, "RAZORPAY", req.getRazorpayPaymentId());
-                    List<OrderDTO> dtos = created.stream().map(orderMapper::toDTO).toList();
-                    if (dtos.size() == 1) {
-                        return ResponseEntity.ok(dtos.getFirst());
-                    }
-                    double combinedTotal = dtos.stream().mapToDouble(OrderDTO::getTotalAmount).sum();
-                    return ResponseEntity.ok(Map.of(
-                            "orders", dtos,
-                            "primaryOrderId", dtos.getFirst().getId(),
-                            "splitCount", dtos.size(),
-                            "totalAmount", Math.round(combinedTotal * 100.0) / 100.0
-                    ));
-                })
-                .orElseGet(() -> ResponseEntity.status(401).body(Map.of("message", "Authentication required")));
+        return executeIdempotentCheckout(token, idempotencyKey, "razorpay-verify", user -> {
+            Order baseOrder = req.getOrder();
+            baseOrder.setCustomer(user);
+            List<Order> created = paymentService.processSplitCheckout(baseOrder, "RAZORPAY", req.getRazorpayPaymentId());
+            List<OrderDTO> dtos = created.stream().map(orderMapper::toDTO).toList();
+            if (dtos.size() == 1) {
+                return dtos.getFirst();
+            }
+            double combinedTotal = dtos.stream().mapToDouble(OrderDTO::getTotalAmount).sum();
+            return Map.of(
+                    "orders", dtos,
+                    "primaryOrderId", dtos.getFirst().getId(),
+                    "splitCount", dtos.size(),
+                    "totalAmount", Math.round(combinedTotal * 100.0) / 100.0
+            );
+        });
     }
 
     @PostMapping("/webhook")
     public ResponseEntity<?> handleWebhook(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestHeader(value = "X-Webhook-Signature", required = false) String signature,
-            @RequestBody PaymentWebhookRequest request) {
-        return ResponseEntity.ok(paymentService.processWebhook(idempotencyKey, signature, request));
+            @RequestHeader(value = "X-Razorpay-Signature", required = false) String razorpaySignature,
+            @RequestBody String rawBody) {
+        return ResponseEntity.ok(paymentService.processRawWebhook(idempotencyKey, signature, razorpaySignature, rawBody));
+    }
+
+    private ResponseEntity<?> executeIdempotentCheckout(String token,
+                                                        String idempotencyKey,
+                                                        String endpoint,
+                                                        Function<User, Object> action) {
+        Optional<User> userOpt = authService.getUserIdForToken(token).flatMap(userService::findById);
+        if (userOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Authentication required"));
+        }
+        User user = userOpt.get();
+        String trimmedKey = (idempotencyKey != null && !idempotencyKey.isBlank()) ? idempotencyKey.trim() : null;
+        if (trimmedKey != null) {
+            Optional<CheckoutIdempotency> cached = checkoutIdempotencyRepository.findByUserIdAndIdempotencyKey(user.getId(), trimmedKey);
+            if (cached.isPresent()) {
+                try {
+                    Object replayBody = objectMapper.readValue(cached.get().getResponseJson(), Object.class);
+                    return ResponseEntity.ok().header("X-Idempotent-Replay", "true").body(replayBody);
+                } catch (Exception ex) {
+                    log.warn("Failed to deserialize cached idempotent response for key {}: {}", trimmedKey, ex.getMessage());
+                }
+            }
+        }
+
+        Object result = action.apply(user);
+        if (trimmedKey != null) {
+            try {
+                CheckoutIdempotency record = new CheckoutIdempotency();
+                record.setUserId(user.getId());
+                record.setIdempotencyKey(trimmedKey);
+                record.setEndpoint(endpoint);
+                record.setResponseJson(objectMapper.writeValueAsString(result));
+                checkoutIdempotencyRepository.save(record);
+            } catch (Exception ex) {
+                log.warn("Could not store checkout idempotency record for key {}: {}", trimmedKey, ex.getMessage());
+            }
+        }
+        return ResponseEntity.ok(result);
     }
 
     private boolean isValidLuhn(String number) {
@@ -263,4 +306,3 @@ public class PaymentController {
         return sum % 10 == 0;
     }
 }
-

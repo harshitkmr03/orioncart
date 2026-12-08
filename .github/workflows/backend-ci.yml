@@ -6,20 +6,40 @@ on:
     branches: [ main, master ]
     paths:
       - 'backend/**'
+      - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
     branches: [ main, master ]
     paths:
       - 'backend/**'
+      - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
+  workflow_call:
   workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: orioncart_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Verify Flyway migration naming & uniqueness
+        run: bash ./scripts/check_flyway_migrations.sh
+
       - name: Set up JDK 25
         uses: actions/setup-java@v4
         with:
@@ -27,12 +47,17 @@ jobs:
           java-version: '25'
           cache: 'maven'
 
-      - name: Run backend tests
+      - name: Run full H2 unit & integration test suite
         run: |
           cd backend
-          mvn -DskipTests=false test
+          mvn -B -DskipTests=false test
         env:
-          JWT_SECRET: ${{ secrets.JWT_SECRET || 'test_secret_for_ci_build_purposes' }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci_test_jwt_secret_minimum_32_characters_long' }}
           SPRING_DATASOURCE_URL: jdbc:h2:mem:testdb
           SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.h2.Driver
           SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.H2Dialect
+
+      - name: Run PostgreSQL + PostGIS & Flyway integration verification
+        run: |
+          cd backend
+          mvn -B -Dtest=Phase2MigrationTest -Dphase2.test.jdbcUrl=jdbc:postgresql://localhost:5432/orioncart_test -Dphase2.test.username=postgres -Dphase2.test.password=postgres test

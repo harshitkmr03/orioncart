@@ -1,8 +1,32 @@
+import { generateIdempotencyKey } from '../utils/validators.js';
+import '../types/api.js';
+
 const API_BASE_URL = '/api';
 
-const buildAuthHeaders = (includeJson = false) => {
-    const token = localStorage.getItem('authToken');
-    const headers = {};
+const safeGetStorage = (key) => {
+    try {
+        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch {
+        return null;
+    }
+};
+
+export const clearExpiredSession = () => {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const hadToken = Boolean(localStorage.getItem('authToken'));
+        if (!hadToken) return;
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('user');
+        if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('authChanged', { detail: { user: null, token: null } }));
+        }
+    } catch { /* ignore */ }
+};
+
+export const buildAuthHeaders = (includeJson = false, extraHeaders = {}) => {
+    const token = safeGetStorage('authToken');
+    const headers = { ...extraHeaders };
     if (includeJson) {
         headers['Content-Type'] = 'application/json';
     }
@@ -13,13 +37,104 @@ const buildAuthHeaders = (includeJson = false) => {
     return headers;
 };
 
-const extractErrorMessage = async (response, fallbackMessage) => {
-    let text = await response.text();
-    try { text = JSON.parse(text); } catch { /* keep text as string */ }
-    if (text && text.detail) return `${text.message}: ${text.detail}`;
-    if (text && text.message) return text.message;
-    if (typeof text === 'string' && text.trim()) return text;
+export const extractErrorMessage = async (response, fallbackMessage) => {
+    if (response.status === 401) {
+        clearExpiredSession();
+    }
+    const rawText = await response.text().catch(() => '');
+    let parsed = rawText;
+    try { parsed = JSON.parse(rawText); } catch { /* keep string */ }
+    if (parsed && typeof parsed === 'object') {
+        if (parsed.detail) return `${parsed.message}: ${parsed.detail}`;
+        if (parsed.message) return parsed.message;
+    }
+    if (typeof parsed === 'string' && parsed.trim()) return parsed;
     return fallbackMessage;
+};
+
+export const parsePaginationMeta = (headers, fallbackCount = 0) => {
+    const getHeader = (name) => {
+        if (!headers || typeof headers.get !== 'function') return null;
+        return headers.get(name);
+    };
+    const rawTotal = getHeader('X-Total-Count');
+    const rawPages = getHeader('X-Total-Pages');
+    const parsedTotal = rawTotal !== null ? Number(rawTotal) : NaN;
+    const parsedPages = rawPages !== null ? Number(rawPages) : NaN;
+    const totalCount = Number.isFinite(parsedTotal) ? parsedTotal : fallbackCount;
+    const totalPages = Number.isFinite(parsedPages) && parsedPages > 0 ? parsedPages : 1;
+    return { totalCount, totalPages };
+};
+
+/**
+ * Shared fetch wrapper used by all OrionCart API clients.
+ * Handles auth tokens, JSON serialization, 401 session cleanup, pagination headers, and error parsing.
+ */
+export const httpRequest = async (
+    path,
+    {
+        method = 'GET',
+        body,
+        headers = {},
+        auth = false,
+        includeJson = undefined,
+        fallbackError = 'Request failed',
+        networkErrorMessage = null,
+        includeMeta = false,
+        rawResponse = false,
+        responseType = 'json',
+    } = {}
+) => {
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+    const shouldIncludeJson = includeJson !== undefined
+        ? includeJson
+        : (body !== undefined && body !== null && !isFormData);
+
+    const finalHeaders = auth
+        ? buildAuthHeaders(shouldIncludeJson, headers)
+        : {
+            ...(shouldIncludeJson ? { 'Content-Type': 'application/json' } : {}),
+            ...headers,
+        };
+
+    const requestInit = { method, headers: finalHeaders };
+    if (body !== undefined && body !== null) {
+        requestInit.body = isFormData || typeof body === 'string' ? body : JSON.stringify(body);
+    }
+
+    let response;
+    try {
+        response = await fetch(`${API_BASE_URL}${path}`, requestInit);
+    } catch (err) {
+        if (networkErrorMessage) {
+            throw new Error(networkErrorMessage);
+        }
+        throw err;
+    }
+
+    if (rawResponse) {
+        return response;
+    }
+
+    if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, fallbackError));
+    }
+
+    if (responseType === 'blob') {
+        return response.blob();
+    }
+
+    if (response.status === 204) {
+        return null;
+    }
+
+    const data = await response.json();
+    if (includeMeta) {
+        const items = Array.isArray(data) ? data : [];
+        const meta = parsePaginationMeta(response.headers, items.length);
+        return { items, ...meta };
+    }
+    return data;
 };
 
 const toNumber = (value, fallback = 0) => {
@@ -53,570 +168,456 @@ const toProductPayload = (productData = {}, includeShop = false) => {
     return payload;
 };
 
-// Shop API
 export const shopAPI = {
-    getAllShops: async () => {
-        const response = await fetch(`${API_BASE_URL}/shops`);
-        if (!response.ok) throw new Error('Failed to fetch shops');
-        return response.json();
-    },
+    getAllShops: () => httpRequest('/shops', { fallbackError: 'Failed to fetch shops' }),
 
-    getShopById: async (id) => {
-        const response = await fetch(`${API_BASE_URL}/shops/${id}`);
-        if (!response.ok) throw new Error('Failed to fetch shop');
-        return response.json();
-    },
+    getShopById: (id) => httpRequest(`/shops/${id}`, { fallbackError: 'Failed to fetch shop' }),
 
-    getShopsByCategory: async (category) => {
-        const response = await fetch(`${API_BASE_URL}/shops/category/${category}`);
-        if (!response.ok) throw new Error('Failed to fetch shops by category');
-        return response.json();
-    },
+    getShopsByCategory: (category) =>
+        httpRequest(`/shops/category/${encodeURIComponent(category)}`, { fallbackError: 'Failed to fetch shops by category' }),
 
-    searchShops: async (query) => {
-        const response = await fetch(`${API_BASE_URL}/shops/search?q=${encodeURIComponent(query)}`);
-        if (!response.ok) throw new Error('Failed to search shops');
-        return response.json();
-    },
+    searchShops: (query) =>
+        httpRequest(`/shops/search?q=${encodeURIComponent(query)}`, { fallbackError: 'Failed to search shops' }),
 
-    createShop: async (shopData) => {
-        const response = await fetch(`${API_BASE_URL}/shops`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(shopData),
-        });
-        if (!response.ok) throw new Error('Failed to create shop');
-        return response.json();
-    },
+    createShop: (shopData) =>
+        httpRequest('/shops', { method: 'POST', auth: true, body: shopData, fallbackError: 'Failed to create shop' }),
 
     /** Fetch ALL shops owned by this user — returns [] when none. */
-    getShopByOwner: async (userId) => {
-        const response = await fetch(`${API_BASE_URL}/shops/owner/${userId}`);
-        if (!response.ok) throw new Error('Failed to fetch owner shops');
-        return response.json(); // always an array now
-    },
+    getShopByOwner: (userId) =>
+        httpRequest(`/shops/owner/${userId}`, { fallbackError: 'Failed to fetch owner shops' }),
 
     /** Alias for clarity — same as getShopByOwner but named for multi-shop semantics. */
-    getShopsByOwner: async (userId) => {
-        const response = await fetch(`${API_BASE_URL}/shops/owner/${userId}`);
-        if (!response.ok) throw new Error('Failed to fetch owner shops');
-        return response.json(); // array of Shop objects
-    },
+    getShopsByOwner: (userId) =>
+        httpRequest(`/shops/owner/${userId}`, { fallbackError: 'Failed to fetch owner shops' }),
 
-    getAvailableSlots: async (shopId, date) => {
+    getAvailableSlots: (shopId, date) => {
         const params = new URLSearchParams();
-        if (date) {
-            params.set('date', date);
-        }
-
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}/available-slots?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to fetch pickup slots');
-        return response.json();
-    },
-
-    getAnalyticsOverview: async (shopId, date) => {
-        const params = new URLSearchParams();
-        if (date) {
-            params.set('date', date);
-        }
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}/analytics/overview?${params.toString()}`, {
-            headers: buildAuthHeaders(false),
+        if (date) params.set('date', date);
+        return httpRequest(`/shops/${shopId}/available-slots?${params.toString()}`, {
+            fallbackError: 'Failed to fetch pickup slots',
         });
-        if (!response.ok) throw new Error('Failed to fetch shop analytics');
-        return response.json();
     },
 
-    getReviews: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}/reviews`);
-        if (!response.ok) throw new Error('Failed to fetch shop reviews');
-        return response.json();
+    getAnalyticsOverview: (shopId, date) => {
+        const params = new URLSearchParams();
+        if (date) params.set('date', date);
+        return httpRequest(`/shops/${shopId}/analytics/overview?${params.toString()}`, {
+            auth: true,
+            fallbackError: 'Failed to fetch shop analytics',
+        });
     },
+
+    getReviews: (shopId) =>
+        httpRequest(`/shops/${shopId}/reviews`, { fallbackError: 'Failed to fetch shop reviews' }),
 
     /** Create a shop linked to the given user. */
-    createShopForOwner: async (userId, shopData) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        let response;
-        try {
-            response = await fetch(`${API_BASE_URL}/shops/owner/${userId}`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(shopData),
-            });
-        } catch {
-            throw new Error('Cannot reach the server. Please check that the backend is running on port 7070.');
-        }
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, `Server error ${response.status}`));
-        }
-        return response.json();
-    },
+    createShopForOwner: (userId, shopData) =>
+        httpRequest(`/shops/owner/${userId}`, {
+            method: 'POST',
+            auth: true,
+            body: shopData,
+            fallbackError: 'Failed to create shop',
+            networkErrorMessage: 'Cannot reach the server. Please check that the backend is running on port 7070.',
+        }),
 
-    /** Update an existing shop's details. */
-    updateShop: async (shopId, updateData) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}`, {
-            method: 'PUT',
-            headers,
-            body: JSON.stringify(updateData),
-        });
-        
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to update shop'));
-        }
-        return response.json();
-    },
+    updateShop: (shopId, updateData) =>
+        httpRequest(`/shops/${shopId}`, { method: 'PUT', auth: true, body: updateData, fallbackError: 'Failed to update shop' }),
 
-    /** Delete a shop. */
     deleteShop: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}`, {
-            method: 'DELETE',
-            headers: buildAuthHeaders(false),
-        });
-        
-        if (!response.ok) {
-            throw new Error('Failed to delete shop');
-        }
+        await httpRequest(`/shops/${shopId}`, { method: 'DELETE', auth: true, fallbackError: 'Failed to delete shop' });
         return true;
     },
 
-    getAnalyticsTrends: async (shopId, days = 7) => {
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}/analytics/trends?days=${days}`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to fetch analytics trends'));
-        return response.json();
-    },
+    getAnalyticsTrends: (shopId, days = 7) =>
+        httpRequest(`/shops/${shopId}/analytics/trends?days=${days}`, {
+            auth: true,
+            fallbackError: 'Failed to fetch analytics trends',
+        }),
 
-    getRestockSuggestions: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/shops/${shopId}/analytics/restock-suggestions`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to fetch restock suggestions'));
-        return response.json();
-    },
+    getRestockSuggestions: (shopId) =>
+        httpRequest(`/shops/${shopId}/analytics/restock-suggestions`, {
+            auth: true,
+            fallbackError: 'Failed to fetch restock suggestions',
+        }),
 };
 
-// Product API
 export const productAPI = {
-    getProductsByShop: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/products/shop/${shopId}`);
-        if (!response.ok) throw new Error('Failed to fetch products');
-        return response.json();
+    getProductsByShop: (shopId) =>
+        httpRequest(`/products/shop/${shopId}`, { fallbackError: 'Failed to fetch products' }),
+
+    getAll: () => httpRequest('/products', { fallbackError: 'Failed to fetch products' }),
+
+    /**
+     * Fetch paginated catalog with server-side filters using backend X-Total-Count / X-Total-Pages headers.
+     * @returns {Promise<import('../types/api').PaginatedResult<import('../types/api').ProductDto>>}
+     */
+    getPage: async ({
+        page = 0,
+        size = 12,
+        q = '',
+        category = '',
+        minPrice = null,
+        maxPrice = null,
+        inStock = false,
+        onSale = false,
+        sortBy = 'popular',
+    } = {}) => {
+        const params = new URLSearchParams({ page: String(page), size: String(size) });
+        if (q && q.trim()) params.set('q', q.trim());
+        if (category && category !== 'all') params.set('category', category);
+        if (minPrice != null && Number(minPrice) > 0) params.set('minPrice', String(minPrice));
+        if (maxPrice != null && Number(maxPrice) < 10000) params.set('maxPrice', String(maxPrice));
+        if (inStock) params.set('inStock', 'true');
+        if (onSale) params.set('onSale', 'true');
+        if (sortBy && sortBy !== 'popular') params.set('sortBy', sortBy);
+
+        const metaResult = await httpRequest(`/products?${params.toString()}`, {
+            includeMeta: true,
+            fallbackError: 'Failed to fetch products',
+        });
+        return { ...metaResult, page, size };
     },
 
-    getAll: async () => {
-        const response = await fetch(`${API_BASE_URL}/products`);
-        if (!response.ok) throw new Error('Failed to fetch products');
-        return response.json();
+    getCategories: () =>
+        httpRequest('/products/categories', { fallbackError: 'Failed to load product categories' }),
+
+    getAlternatives: async (productId, limit = 4) => {
+        try {
+            return await httpRequest(`/products/${productId}/alternatives?limit=${limit}`);
+        } catch {
+            return [];
+        }
     },
 
-    searchNearby: async ({ query, lat, lon, radiusKm = 5, categories = [] }) => {
+    searchLibraryProducts: async (query) => {
+        if (!query || query.length < 2) return [];
+        const norm = (v) => (v || '').toString().toLowerCase();
+        const q = norm(query.trim());
+        const results = [];
+        const uniqueByName = new Map();
+
+        try {
+            const products = await productAPI.getAll();
+            for (const p of products || []) {
+                const name = (p?.name || '').trim();
+                if (!name) continue;
+                const key = norm(name);
+                if (!uniqueByName.has(key) && key.includes(q)) {
+                    uniqueByName.set(key, {
+                        name,
+                        category: p?.category || p?.description || '',
+                        price: Number(p?.price || 0),
+                        imageUrl: p?.imageUrl || '',
+                    });
+                }
+            }
+        } catch { /* ignore */ }
+
+        results.push(...Array.from(uniqueByName.values()).slice(0, 4));
+
+        try {
+            const offRes = await fetch(
+                `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=3`
+            );
+            const offData = await offRes.json();
+            if (offData.products && offData.products.length > 0) {
+                for (const p of offData.products) {
+                    const name = p.product_name || p.generic_name;
+                    if (!name) continue;
+                    const key = norm(name);
+                    if (!uniqueByName.has(key)) {
+                        uniqueByName.set(key, true);
+                        results.push({
+                            name,
+                            category: p.categories?.split(',')[0]?.trim() || 'Grocery',
+                            price: 0,
+                            imageUrl: p.image_front_url || p.image_url || '',
+                        });
+                    }
+                }
+            }
+        } catch { /* ignore external lookup failure */ }
+
+        return results.slice(0, 8);
+    },
+
+    searchNearby: ({ query, lat, lon, radiusKm = 5, categories = [] }) => {
         const params = new URLSearchParams({
             q: query,
             lat: String(lat),
             lon: String(lon),
             radiusKm: String(radiusKm),
         });
-
-        if (categories.length > 0) {
-            params.set('categories', categories.join(','));
-        }
-
-        const response = await fetch(`${API_BASE_URL}/products/search?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to search nearby products');
-        return response.json();
+        if (categories.length > 0) params.set('categories', categories.join(','));
+        return httpRequest(`/products/search?${params.toString()}`, { fallbackError: 'Failed to search nearby products' });
     },
 
-    addProduct: async (productData) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        const payload = toProductPayload(productData, true);
-        const response = await fetch(`${API_BASE_URL}/products`, {
+    addProduct: (productData) =>
+        httpRequest('/products', {
             method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) throw new Error('Failed to add product');
-        return response.json();
-    },
+            auth: true,
+            body: toProductPayload(productData, true),
+            fallbackError: 'Failed to add product',
+        }),
 
-    updateProduct: async (id, productData) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        const payload = toProductPayload(productData, false);
-        const response = await fetch(`${API_BASE_URL}/products/${id}`, {
+    updateProduct: (id, productData) =>
+        httpRequest(`/products/${id}`, {
             method: 'PUT',
-            headers,
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) throw new Error('Failed to update product');
-        return response.json();
-    },
+            auth: true,
+            body: toProductPayload(productData, false),
+            fallbackError: 'Failed to update product',
+        }),
 
-    deleteProduct: async (id) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/products/${id}`, {
-            method: 'DELETE',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to delete product');
-    },
+    deleteProduct: (id) =>
+        httpRequest(`/products/${id}`, { method: 'DELETE', auth: true, fallbackError: 'Failed to delete product' }),
 
-    updateStock: async (id, quantity) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/products/${id}/stock?quantity=${quantity}`, {
+    updateStock: (id, quantity) =>
+        httpRequest(`/products/${id}/stock?quantity=${quantity}`, {
             method: 'PUT',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to update stock');
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to update stock',
+        }),
 
-    quickStockUpdate: async (id, quantity) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/products/${id}/quick-stock-update`, {
+    quickStockUpdate: (id, quantity) =>
+        httpRequest(`/products/${id}/quick-stock-update`, {
             method: 'PUT',
-            headers,
-            body: JSON.stringify({ quantity }),
-        });
-        if (!response.ok) throw new Error('Failed to update stock');
-        return response.json();
-    },
+            auth: true,
+            body: { quantity },
+            fallbackError: 'Failed to update stock',
+        }),
 
-    bulkUpload: async (shopId, file) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
+    walkInSale: (id, { delta = -1, eventId = generateIdempotencyKey('pos'), reason = 'WALK_IN_SALE' } = {}) =>
+        httpRequest(`/products/${id}/walk-in-sale`, {
+            method: 'POST',
+            auth: true,
+            body: { delta, eventId, reason },
+            fallbackError: 'Failed to sync walk-in sale',
+        }),
+
+    updateReserve: (id, offlineReserve) =>
+        httpRequest(`/products/${id}/reserve`, {
+            method: 'PUT',
+            auth: true,
+            body: { offlineReserve },
+            fallbackError: 'Failed to update offline reserve',
+        }),
+
+    bulkUpload: (shopId, file) => {
         const formData = new FormData();
         formData.append('shopId', String(shopId));
         formData.append('file', file);
-
-        const response = await fetch(`${API_BASE_URL}/products/bulk-upload`, {
+        return httpRequest('/products/bulk-upload', {
             method: 'POST',
-            headers,
+            auth: true,
             body: formData,
+            fallbackError: 'Bulk upload failed',
         });
-
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Bulk upload failed'));
-        }
-
-        return response.json();
     },
 
-    downloadCsvTemplate: async () => {
-        const response = await fetch(`${API_BASE_URL}/products/csv-template`);
-        if (!response.ok) throw new Error('Failed to download CSV template');
-        return response.blob();
-    },
+    downloadCsvTemplate: () =>
+        httpRequest('/products/csv-template', { responseType: 'blob', fallbackError: 'Failed to download CSV template' }),
 
-    notifyMe: async (productId) => {
-        const response = await fetch(`${API_BASE_URL}/products/${productId}/notify-me`, {
+    notifyMe: (productId) =>
+        httpRequest(`/products/${productId}/notify-me`, {
             method: 'POST',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to subscribe for stock alerts'));
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to subscribe for stock alerts',
+        }),
 
     getNotifyStatus: async (productId) => {
-        const response = await fetch(`${API_BASE_URL}/products/${productId}/notify-me`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) return { subscribed: false };
-        return response.json();
+        try {
+            return await httpRequest(`/products/${productId}/notify-me`, { auth: true });
+        } catch {
+            return { subscribed: false };
+        }
     },
 
     getRecommendations: async (productId, limit = 4) => {
-        const response = await fetch(`${API_BASE_URL}/products/${productId}/recommendations?limit=${limit}`);
-        if (!response.ok) return [];
-        return response.json();
+        try {
+            return await httpRequest(`/products/${productId}/recommendations?limit=${limit}`);
+        } catch {
+            return [];
+        }
     },
 };
 
-// Auth API
 export const authAPI = {
-    register: async (userData) => {
-        const response = await fetch(`${API_BASE_URL}/auth/register`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(userData),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to register'));
-        }
-        return response.json();
-    },
+    register: (userData) =>
+        httpRequest('/auth/register', { method: 'POST', body: userData, fallbackError: 'Failed to register' }),
 
-    login: async (credentials) => {
-        const response = await fetch(`${API_BASE_URL}/auth/login`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(credentials),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Invalid credentials'));
-        }
-        return response.json();
-    },
+    login: (credentials) =>
+        httpRequest('/auth/login', { method: 'POST', body: credentials, fallbackError: 'Invalid credentials' }),
 
-    googleLogin: async (credential) => {
-        const response = await fetch(`${API_BASE_URL}/auth/google`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ credential }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Google sign in failed'));
-        }
-        return response.json();
-    },
+    demoLogin: (role) =>
+        httpRequest('/auth/demo-login', { method: 'POST', body: { role }, fallbackError: 'Demo sign in failed' }),
 
-    forgotPassword: async (email) => {
-        const response = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to send reset code'));
-        }
-        return response.json();
-    },
+    googleLogin: (credential) =>
+        httpRequest('/auth/google', { method: 'POST', body: { credential }, fallbackError: 'Google sign in failed' }),
 
-    verifyOtp: async (email, otp) => {
-        const response = await fetch(`${API_BASE_URL}/auth/verify-otp`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, otp }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Invalid verification code'));
-        }
-        return response.json();
-    },
+    forgotPassword: (email) =>
+        httpRequest('/auth/forgot-password', { method: 'POST', body: { email }, fallbackError: 'Failed to send reset code' }),
 
-    resetPassword: async (email, otp, newPassword) => {
-        const response = await fetch(`${API_BASE_URL}/auth/reset-password`, {
+    verifyOtp: (email, otp) =>
+        httpRequest('/auth/verify-otp', { method: 'POST', body: { email, otp }, fallbackError: 'Invalid verification code' }),
+
+    resetPassword: (email, otp, newPassword) =>
+        httpRequest('/auth/reset-password', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, otp, newPassword }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to reset password'));
-        }
-        return response.json();
-    },
+            body: { email, otp, newPassword },
+            fallbackError: 'Failed to reset password',
+        }),
 };
 
-// Order API
 export const orderAPI = {
-    createOrder: async (orderData) => {
-        const response = await fetch(`${API_BASE_URL}/orders`, {
-            method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(orderData),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to create order'));
-        }
-        return response.json();
-    },
+    createOrder: (orderData) =>
+        httpRequest('/orders', { method: 'POST', auth: true, body: orderData, fallbackError: 'Failed to create order' }),
 
-    getOrdersByUser: async (userId) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/orders/buyer/${userId}`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch orders');
-        return response.json();
-    },
+    getOrdersByUser: (userId) =>
+        httpRequest(`/orders/buyer/${userId}`, { auth: true, fallbackError: 'Failed to fetch orders' }),
 
-    getOrdersBySeller: async (sellerId) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/orders/shop/${sellerId}`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch seller orders');
-        return response.json();
-    },
+    getOrdersBySeller: (sellerId) =>
+        httpRequest(`/orders/shop/${sellerId}`, { auth: true, fallbackError: 'Failed to fetch seller orders' }),
 
-    updateStatus: async (orderId, status) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/orders/${orderId}/status?status=${encodeURIComponent(status)}`, {
+    updateStatus: (orderId, status) =>
+        httpRequest(`/orders/${orderId}/status?status=${encodeURIComponent(status)}`, {
             method: 'PUT',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to update order status');
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to update order status',
+        }),
 
-    getOrderSlip: async (orderId) => {
-        const response = await fetch(`${API_BASE_URL}/orders/${orderId}/slip`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error('Failed to fetch order slip');
-        return response.json();
-    },
+    getOrderSlip: (orderId) =>
+        httpRequest(`/orders/${orderId}/slip`, { auth: true, fallbackError: 'Failed to fetch order slip' }),
 
-    cancelOrder: async (orderId) => {
-        const response = await fetch(`${API_BASE_URL}/orders/${orderId}/cancel`, {
+    cancelOrder: (orderId) =>
+        httpRequest(`/orders/${orderId}/cancel`, { method: 'POST', auth: true, fallbackError: 'Failed to cancel order' }),
+
+    dispatchOrder: (orderId, dispatchData = {}) =>
+        httpRequest(`/orders/${orderId}/dispatch`, {
             method: 'POST',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to cancel order'));
-        }
-        return response.json();
-    },
+            auth: true,
+            body: dispatchData,
+            fallbackError: 'Failed to dispatch order',
+        }),
 
-    dispatchOrder: async (orderId, dispatchData = {}) => {
-        const response = await fetch(`${API_BASE_URL}/orders/${orderId}/dispatch`, {
+    markUnavailableOffline: (orderId, productId = null) =>
+        httpRequest(`/orders/${orderId}/unavailable-offline`, {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(dispatchData),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to dispatch order'));
-        }
-        return response.json();
-    },
+            auth: true,
+            body: productId != null ? { productId } : {},
+            fallbackError: 'Failed to mark order unavailable offline',
+        }),
+};
+
+export const holdsAPI = {
+    requestHold: (productId, quantity = 1, note = '') =>
+        httpRequest('/holds', {
+            method: 'POST',
+            auth: true,
+            body: { productId, quantity, note },
+            fallbackError: 'Failed to request store shelf check',
+        }),
+
+    getMyHolds: () =>
+        httpRequest('/holds/my', { auth: true, fallbackError: 'Failed to load store holds' }),
+
+    getShopHolds: (shopId) =>
+        httpRequest(`/holds/shop/${shopId}`, { auth: true, fallbackError: 'Failed to load customer shelf requests' }),
+
+    confirmHold: (holdId) =>
+        httpRequest(`/holds/${holdId}/confirm`, {
+            method: 'POST',
+            auth: true,
+            fallbackError: 'Failed to confirm shelf hold',
+        }),
+
+    rejectHold: (holdId) =>
+        httpRequest(`/holds/${holdId}/reject`, {
+            method: 'POST',
+            auth: true,
+            fallbackError: 'Failed to reject shelf hold',
+        }),
 };
 
 export const paymentAPI = {
-    charge: async (paymentPayload) => {
-        const response = await fetch(`${API_BASE_URL}/payments/charge`, {
+    charge: (paymentPayload, idempotencyKey = generateIdempotencyKey('card')) =>
+        httpRequest('/payments/charge', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(paymentPayload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Card payment failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            headers: { 'Idempotency-Key': idempotencyKey },
+            body: paymentPayload,
+            fallbackError: 'Card payment failed',
+        }),
 
-    chargeUpi: async (upiPayload) => {
-        const response = await fetch(`${API_BASE_URL}/payments/upi`, {
+    chargeUpi: (upiPayload, idempotencyKey = generateIdempotencyKey('upi')) =>
+        httpRequest('/payments/upi', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(upiPayload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'UPI payment failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            headers: { 'Idempotency-Key': idempotencyKey },
+            body: upiPayload,
+            fallbackError: 'UPI payment failed',
+        }),
 
-    codOrder: async (codPayload) => {
-        const response = await fetch(`${API_BASE_URL}/payments/cod`, {
+    codOrder: (codPayload, idempotencyKey = generateIdempotencyKey('cod')) =>
+        httpRequest('/payments/cod', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(codPayload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'COD order failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            headers: { 'Idempotency-Key': idempotencyKey },
+            body: codPayload,
+            fallbackError: 'COD order failed',
+        }),
 
-    splitCheckout: async (payload) => {
-        const response = await fetch(`${API_BASE_URL}/payments/split-checkout`, {
+    splitCheckout: (payload, idempotencyKey = generateIdempotencyKey('split')) =>
+        httpRequest('/payments/split-checkout', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Split checkout failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            headers: { 'Idempotency-Key': idempotencyKey },
+            body: payload,
+            fallbackError: 'Split checkout failed',
+        }),
 
-    createRazorpayOrder: async (order) => {
-        const response = await fetch(`${API_BASE_URL}/payments/razorpay/create-order`, {
+    createRazorpayOrder: (order) =>
+        httpRequest('/payments/razorpay/create-order', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify({ order }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to initialize Razorpay order'));
-        }
-        return response.json();
-    },
+            auth: true,
+            body: { order },
+            fallbackError: 'Failed to initialize Razorpay order',
+        }),
 
-    authorizeSandboxRazorpay: async (razorpayOrderId) => {
-        const response = await fetch(`${API_BASE_URL}/payments/razorpay/sandbox-authorize`, {
+    authorizeSandboxRazorpay: (razorpayOrderId) =>
+        httpRequest('/payments/razorpay/sandbox-authorize', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify({ razorpayOrderId }),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Sandbox authorization failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            body: { razorpayOrderId },
+            fallbackError: 'Sandbox authorization failed',
+        }),
 
-    verifyRazorpay: async (payload) => {
-        const response = await fetch(`${API_BASE_URL}/payments/razorpay/verify`, {
+    verifyRazorpay: (payload, idempotencyKey = generateIdempotencyKey('rzp')) =>
+        httpRequest('/payments/razorpay/verify', {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Razorpay signature verification failed'));
-        }
-        return response.json();
-    },
+            auth: true,
+            headers: { 'Idempotency-Key': idempotencyKey },
+            body: payload,
+            fallbackError: 'Razorpay signature verification failed',
+        }),
 };
 
-// Discovery API
 export const discoveryAPI = {
-    getNearby: async ({ lat, lon, radiusKm = 5, categories = [], query = '', sortBy = 'distance', minRating = null }) => {
+    getNearby: ({ lat, lon, radiusKm = 5, categories = [], query = '', sortBy = 'distance', minRating = null }) => {
         const params = new URLSearchParams({
             lat: String(lat),
             lon: String(lon),
             radiusKm: String(radiusKm),
             sortBy,
         });
-
-        if (categories.length > 0) {
-            params.set('categories', categories.join(','));
-        }
-
-        if (query.trim()) {
-            params.set('q', query.trim());
-        }
-
+        if (categories.length > 0) params.set('categories', categories.join(','));
+        if (query.trim()) params.set('q', query.trim());
         if (minRating !== null && minRating !== undefined && minRating !== '') {
             params.set('minRating', String(minRating));
         }
-
-        const response = await fetch(`${API_BASE_URL}/discovery?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to fetch nearby shops');
-        return response.json();
+        return httpRequest(`/discovery?${params.toString()}`, { fallbackError: 'Failed to fetch nearby shops' });
     },
 
-    /** Fallback: returns all shops regardless of location (for newly created shops). */
-    getAll: async ({ lat, lon, categories = [], query = '', sortBy = 'newest', minRating = null } = {}) => {
+    getAll: ({ lat, lon, categories = [], query = '', sortBy = 'newest', minRating = null } = {}) => {
         const params = new URLSearchParams({ sortBy });
         if (lat != null) params.set('lat', String(lat));
         if (lon != null) params.set('lon', String(lon));
@@ -625,572 +626,332 @@ export const discoveryAPI = {
         if (minRating !== null && minRating !== undefined && minRating !== '') {
             params.set('minRating', String(minRating));
         }
-        const response = await fetch(`${API_BASE_URL}/discovery/all?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to fetch all shops');
-        return response.json();
+        return httpRequest(`/discovery/all?${params.toString()}`, { fallbackError: 'Failed to fetch all shops' });
     },
 };
 
 export const reviewAPI = {
-    createReview: async (payload) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/reviews`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to submit review'));
-        }
-        return response.json();
-    },
+    createReview: (payload) =>
+        httpRequest('/reviews', { method: 'POST', auth: true, body: payload, fallbackError: 'Failed to submit review' }),
 };
 
 export const couponAPI = {
-    validate: async ({ code, subtotal, shopIds = [] }) => {
-        const params = new URLSearchParams({
-            code,
-            subtotal: String(subtotal),
-        });
-
-        if (shopIds.length > 0) {
-            params.set('shopIds', shopIds.join(','));
-        }
-
-        const response = await fetch(`${API_BASE_URL}/coupons/validate?${params.toString()}`);
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Coupon validation failed'));
-        }
-        return response.json();
+    validate: ({ code, subtotal, shopIds = [] }) => {
+        const params = new URLSearchParams({ code, subtotal: String(subtotal) });
+        if (shopIds.length > 0) params.set('shopIds', shopIds.join(','));
+        return httpRequest(`/coupons/validate?${params.toString()}`, { fallbackError: 'Coupon validation failed' });
     },
 
-    getShopCoupons: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/coupons/shop/${shopId}`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to fetch shop coupons'));
-        return response.json();
-    },
+    getShopCoupons: (shopId) =>
+        httpRequest(`/coupons/shop/${shopId}`, { auth: true, fallbackError: 'Failed to fetch shop coupons' }),
 
-    createShopCoupon: async (shopId, coupon) => {
-        const response = await fetch(`${API_BASE_URL}/coupons/shop/${shopId}`, {
+    createShopCoupon: (shopId, coupon) =>
+        httpRequest(`/coupons/shop/${shopId}`, {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(coupon),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to create coupon'));
-        return response.json();
-    },
+            auth: true,
+            body: coupon,
+            fallbackError: 'Failed to create coupon',
+        }),
 
-    toggleCoupon: async (couponId) => {
-        const response = await fetch(`${API_BASE_URL}/coupons/${couponId}/toggle`, {
-            method: 'PUT',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to toggle coupon'));
-        return response.json();
-    },
+    toggleCoupon: (couponId) =>
+        httpRequest(`/coupons/${couponId}/toggle`, { method: 'PUT', auth: true, fallbackError: 'Failed to toggle coupon' }),
 };
 
 export const wishlistAPI = {
-    getMine: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/wishlist`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch wishlist');
-        return response.json();
-    },
+    getMine: () => httpRequest('/wishlist', { auth: true, fallbackError: 'Failed to fetch wishlist' }),
 
-    add: async (productId) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/wishlist/${productId}`, {
-            method: 'POST',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to add to wishlist');
-        return response.json();
-    },
+    add: (productId) =>
+        httpRequest(`/wishlist/${productId}`, { method: 'POST', auth: true, fallbackError: 'Failed to add to wishlist' }),
 
-    remove: async (productId) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/wishlist/${productId}`, {
-            method: 'DELETE',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to remove from wishlist');
-        return response.json();
-    },
+    remove: (productId) =>
+        httpRequest(`/wishlist/${productId}`, { method: 'DELETE', auth: true, fallbackError: 'Failed to remove from wishlist' }),
 };
 
 export const loyaltyAPI = {
-    getBalance: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/loyalty/balance`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch loyalty balance');
-        return response.json();
-    },
+    getBalance: () => httpRequest('/loyalty/balance', { auth: true, fallbackError: 'Failed to fetch loyalty balance' }),
 
-    previewRedemption: async (payload) => {
-        const token = localStorage.getItem('authToken');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/loyalty/preview-redemption`, {
+    previewRedemption: (payload) =>
+        httpRequest('/loyalty/preview-redemption', {
             method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) {
-            const errorBody = await response.json().catch(() => ({}));
-            throw new Error(errorBody.message || 'Failed to preview loyalty redemption');
-        }
-        return response.json();
-    },
+            auth: true,
+            body: payload,
+            fallbackError: 'Failed to preview loyalty redemption',
+        }),
 
-    getTransactions: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/loyalty/transactions`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch loyalty transactions');
-        return response.json();
-    },
+    getTransactions: () =>
+        httpRequest('/loyalty/transactions', { auth: true, fallbackError: 'Failed to fetch loyalty transactions' }),
 
-    getReferralCode: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/referrals/my-code`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch referral code');
-        return response.json();
-    },
+    getReferralCode: () =>
+        httpRequest('/referrals/my-code', { auth: true, fallbackError: 'Failed to fetch referral code' }),
 
-    getReferralHistory: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/referrals/history`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch referral history');
-        return response.json();
-    },
+    getReferralHistory: () =>
+        httpRequest('/referrals/history', { auth: true, fallbackError: 'Failed to fetch referral history' }),
 };
 
 export const disputeAPI = {
-    create: async (payload) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/disputes`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) {
-            throw new Error(await extractErrorMessage(response, 'Failed to raise dispute'));
-        }
-        return response.json();
-    },
+    create: (payload) =>
+        httpRequest('/disputes', { method: 'POST', auth: true, body: payload, fallbackError: 'Failed to raise dispute' }),
 
-    getMine: async (orderId) => {
+    getMine: (orderId) => {
         const params = new URLSearchParams();
-        if (orderId) {
-            params.set('orderId', String(orderId));
-        }
+        if (orderId) params.set('orderId', String(orderId));
         const suffix = params.toString() ? `?${params.toString()}` : '';
-        const response = await fetch(`${API_BASE_URL}/disputes${suffix}`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error('Failed to fetch disputes');
-        return response.json();
+        return httpRequest(`/disputes${suffix}`, { auth: true, fallbackError: 'Failed to fetch disputes' });
     },
 
-    getShopDisputes: async (shopId) => {
-        const response = await fetch(`${API_BASE_URL}/disputes/shop/${shopId}`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to fetch shop disputes'));
-        return response.json();
-    },
+    getShopDisputes: (shopId) =>
+        httpRequest(`/disputes/shop/${shopId}`, { auth: true, fallbackError: 'Failed to fetch shop disputes' }),
 
-    respond: async (disputeId, { response: replyText, resolve = false, issueRefund = false }) => {
-        const res = await fetch(`${API_BASE_URL}/disputes/${disputeId}/respond`, {
+    respond: (disputeId, { response: replyText, resolve = false, issueRefund = false }) =>
+        httpRequest(`/disputes/${disputeId}/respond`, {
             method: 'PUT',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify({ response: replyText, resolve, issueRefund }),
-        });
-        if (!res.ok) throw new Error(await extractErrorMessage(res, 'Failed to respond to dispute'));
-        return res.json();
-    },
+            auth: true,
+            body: { response: replyText, resolve, issueRefund },
+            fallbackError: 'Failed to respond to dispute',
+        }),
 };
 
 export const notificationAPI = {
-    getMine: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/notifications`, { headers });
-        if (!response.ok) throw new Error('Failed to fetch notifications');
-        return response.json();
-    },
+    getMine: () => httpRequest('/notifications', { auth: true, fallbackError: 'Failed to fetch notifications' }),
 
-    markAsRead: async (notificationId) => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/notifications/${notificationId}/read`, {
+    markAsRead: (notificationId) =>
+        httpRequest(`/notifications/${notificationId}/read`, {
             method: 'PUT',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to mark notification as read');
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to mark notification as read',
+        }),
 
-    markAllAsRead: async () => {
-        const token = localStorage.getItem('authToken');
-        const headers = {};
-        if (token) headers['X-Auth-Token'] = token;
-        const response = await fetch(`${API_BASE_URL}/notifications/read-all`, {
+    markAllAsRead: () =>
+        httpRequest('/notifications/read-all', {
             method: 'PUT',
-            headers,
-        });
-        if (!response.ok) throw new Error('Failed to mark all notifications as read');
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to mark all notifications as read',
+        }),
 };
 
 export const deliveryAPI = {
-    getScheduledSlots: async ({ lat, lon, date }) => {
-        const params = new URLSearchParams({
-            lat: String(lat),
-            lon: String(lon),
+    getScheduledSlots: ({ lat, lon, date }) => {
+        const params = new URLSearchParams({ lat: String(lat), lon: String(lon) });
+        if (date) params.set('date', date);
+        return httpRequest(`/delivery/slots?${params.toString()}`, {
+            fallbackError: 'Failed to fetch scheduled delivery slots',
         });
-
-        if (date) {
-            params.set('date', date);
-        }
-
-        const response = await fetch(`${API_BASE_URL}/delivery/slots?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to fetch scheduled delivery slots');
-        return response.json();
     },
 
-    getServiceability: async ({ lat, lon }) => {
-        const params = new URLSearchParams({
-            lat: String(lat),
-            lon: String(lon),
+    getServiceability: ({ lat, lon }) => {
+        const params = new URLSearchParams({ lat: String(lat), lon: String(lon) });
+        return httpRequest(`/delivery/serviceability?${params.toString()}`, {
+            fallbackError: 'Failed to check express delivery availability',
         });
-
-        const response = await fetch(`${API_BASE_URL}/delivery/serviceability?${params.toString()}`);
-        if (!response.ok) throw new Error('Failed to check express delivery availability');
-        return response.json();
     },
-};
-
-// ----------------------------------------------------------------
-// Cart API  — server-side cart persistence (Phase 2, Item 1)
-// ----------------------------------------------------------------
-const getAuthHeaders = () => {
-    const token = localStorage.getItem('authToken');
-    return token ? { 'X-Auth-Token': token, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
-};
-
-const readCartResponse = async (response, fallbackMessage) => {
-    if (response.status === 401) {
-        throw new Error('Your session has expired. Please sign in again.');
-    }
-    if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        throw new Error(errorBody.message || fallbackMessage);
-    }
-    return response.json();
 };
 
 export const cartAPI = {
     /**
      * Fetch the current user's server-side cart.
-     * Returns CartResponse: { cartId, items[], totalItems, subtotal }
+     * @returns {Promise<import('../types/api').CartResponse>}
      */
-    getCart: async () => {
-        const response = await fetch(`${API_BASE_URL}/cart`, {
-            headers: getAuthHeaders(),
-        });
-        return readCartResponse(response, 'Failed to fetch cart');
-    },
+    getCart: () => httpRequest('/cart', { auth: true, fallbackError: 'Failed to fetch cart' }),
 
-    /**
-     * Add an item to the server cart (merges qty if already present).
-     * @param {{ productId, shopId, quantity, price }} item
-     */
-    addItem: async (item) => {
-        const response = await fetch(`${API_BASE_URL}/cart/items`, {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(item),
-        });
-        return readCartResponse(response, 'Failed to add item to cart');
-    },
+    addItem: (item) =>
+        httpRequest('/cart/items', { method: 'POST', auth: true, body: item, fallbackError: 'Failed to add item to cart' }),
 
-    /**
-     * Set an item's absolute quantity (qty=0 removes the item).
-     * @param {number} productId
-     * @param {number} qty
-     */
-    updateQuantity: async (productId, qty) => {
-        const response = await fetch(`${API_BASE_URL}/cart/items/${productId}?qty=${qty}`, {
+    updateQuantity: (productId, qty) =>
+        httpRequest(`/cart/items/${productId}?qty=${qty}`, {
             method: 'PUT',
-            headers: getAuthHeaders(),
-        });
-        return readCartResponse(response, 'Failed to update cart item quantity');
-    },
+            auth: true,
+            fallbackError: 'Failed to update cart item quantity',
+        }),
 
-    /**
-     * Remove a single item from the server cart.
-     * @param {number} productId
-     */
-    removeItem: async (productId) => {
-        const response = await fetch(`${API_BASE_URL}/cart/items/${productId}`, {
+    removeItem: (productId) =>
+        httpRequest(`/cart/items/${productId}`, {
             method: 'DELETE',
-            headers: getAuthHeaders(),
-        });
-        return readCartResponse(response, 'Failed to remove cart item');
-    },
+            auth: true,
+            fallbackError: 'Failed to remove cart item',
+        }),
 
-    /**
-     * Clear all items from the server cart (called after order placed).
-     */
-    clearCart: async () => {
-        const response = await fetch(`${API_BASE_URL}/cart`, {
-            method: 'DELETE',
-            headers: getAuthHeaders(),
-        });
-        return readCartResponse(response, 'Failed to clear cart');
-    },
+    clearCart: () => httpRequest('/cart', { method: 'DELETE', auth: true, fallbackError: 'Failed to clear cart' }),
 
-    /**
-     * Merge guest localStorage cart items into the server cart on login.
-     * @param {Array} guestItems — array of { productId, shopId, quantity, price }
-     */
-    mergeGuestCart: async (guestItems) => {
+    mergeGuestCart: (guestItems) => {
         if (!guestItems || guestItems.length === 0) return cartAPI.getCart();
-        const response = await fetch(`${API_BASE_URL}/cart/merge`, {
+        return httpRequest('/cart/merge', {
             method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify(guestItems),
+            auth: true,
+            body: guestItems,
+            fallbackError: 'Failed to merge guest cart',
         });
-        return readCartResponse(response, 'Failed to merge guest cart');
     },
 };
 
 export const addressAPI = {
-    list: async () => {
-        const response = await fetch(`${API_BASE_URL}/addresses`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to load addresses'));
-        return response.json();
-    },
+    list: () => httpRequest('/addresses', { auth: true, fallbackError: 'Failed to load addresses' }),
 
-    create: async (address) => {
-        const response = await fetch(`${API_BASE_URL}/addresses`, {
-            method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(address),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to save address'));
-        return response.json();
-    },
+    create: (address) =>
+        httpRequest('/addresses', { method: 'POST', auth: true, body: address, fallbackError: 'Failed to save address' }),
 
-    update: async (id, address) => {
-        const response = await fetch(`${API_BASE_URL}/addresses/${id}`, {
-            method: 'PUT',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(address),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to update address'));
-        return response.json();
-    },
+    update: (id, address) =>
+        httpRequest(`/addresses/${id}`, { method: 'PUT', auth: true, body: address, fallbackError: 'Failed to update address' }),
 
-    setDefault: async (id) => {
-        const response = await fetch(`${API_BASE_URL}/addresses/${id}/default`, {
-            method: 'PUT',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to set default address'));
-        return response.json();
-    },
+    setDefault: (id) =>
+        httpRequest(`/addresses/${id}/default`, { method: 'PUT', auth: true, fallbackError: 'Failed to set default address' }),
 
     remove: async (id) => {
-        const response = await fetch(`${API_BASE_URL}/addresses/${id}`, {
-            method: 'DELETE',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to delete address'));
+        await httpRequest(`/addresses/${id}`, { method: 'DELETE', auth: true, fallbackError: 'Failed to delete address' });
         return true;
     },
 };
 
 export const adminAPI = {
-    getOverview: async () => {
-        const response = await fetch(`${API_BASE_URL}/admin/overview`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to load admin overview'));
-        return response.json();
-    },
+    getOverview: () => httpRequest('/admin/overview', { auth: true, fallbackError: 'Failed to load admin overview' }),
 
-    getShops: async () => {
-        const response = await fetch(`${API_BASE_URL}/admin/shops`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to load shops'));
-        return response.json();
-    },
+    getShops: () => httpRequest('/admin/shops', { auth: true, fallbackError: 'Failed to load shops' }),
 
-    setShopVerified: async (shopId, verified) => {
-        const response = await fetch(`${API_BASE_URL}/admin/shops/${shopId}/verify?verified=${verified}`, {
+    setShopVerified: (shopId, verified) =>
+        httpRequest(`/admin/shops/${shopId}/verify?verified=${verified}`, {
             method: 'PUT',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to update verification'));
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to update verification',
+        }),
 
-    getDisputes: async () => {
-        const response = await fetch(`${API_BASE_URL}/admin/disputes`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to load disputes'));
-        return response.json();
-    },
+    getDisputes: () => httpRequest('/admin/disputes', { auth: true, fallbackError: 'Failed to load disputes' }),
 
-    resolveDispute: async (disputeId, payload) => {
-        const response = await fetch(`${API_BASE_URL}/admin/disputes/${disputeId}/resolve`, {
+    resolveDispute: (disputeId, payload) =>
+        httpRequest(`/admin/disputes/${disputeId}/resolve`, {
             method: 'PUT',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to resolve dispute'));
-        return response.json();
-    },
+            auth: true,
+            body: payload,
+            fallbackError: 'Failed to resolve dispute',
+        }),
 
-    getCoupons: async () => {
-        const response = await fetch(`${API_BASE_URL}/admin/coupons`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to load coupons'));
-        return response.json();
-    },
+    getCoupons: () => httpRequest('/admin/coupons', { auth: true, fallbackError: 'Failed to load coupons' }),
 
-    createCoupon: async (coupon) => {
-        const response = await fetch(`${API_BASE_URL}/admin/coupons`, {
+    createCoupon: (coupon) =>
+        httpRequest('/admin/coupons', { method: 'POST', auth: true, body: coupon, fallbackError: 'Failed to create coupon' }),
+
+    toggleCoupon: (couponId) =>
+        httpRequest(`/admin/coupons/${couponId}/toggle`, {
+            method: 'PUT',
+            auth: true,
+            fallbackError: 'Failed to toggle coupon',
+        }),
+
+    getOutbox: () =>
+        httpRequest('/admin/outbox', { auth: true, fallbackError: 'Failed to load outbox events' }),
+
+    retryOutbox: (outboxId) =>
+        httpRequest(`/admin/outbox/${outboxId}/retry`, {
             method: 'POST',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(coupon),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to create coupon'));
-        return response.json();
-    },
-
-    toggleCoupon: async (couponId) => {
-        const response = await fetch(`${API_BASE_URL}/admin/coupons/${couponId}/toggle`, {
-            method: 'PUT',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to toggle coupon'));
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to retry outbox event',
+        }),
 };
 
 export const driverAPI = {
-    getOrders: async () => {
-        const response = await fetch(`${API_BASE_URL}/driver/orders`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to fetch driver queue'));
-        return response.json();
-    },
+    getOrders: () => httpRequest('/driver/orders', { auth: true, fallbackError: 'Failed to fetch driver queue' }),
 
-    claimOrder: async (orderId) => {
-        const response = await fetch(`${API_BASE_URL}/driver/orders/${orderId}/claim`, {
+    claimOrder: (orderId) =>
+        httpRequest(`/driver/orders/${orderId}/claim`, {
             method: 'POST',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to claim order'));
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to claim order',
+        }),
 
-    updateLocation: async (orderId, payload) => {
-        const response = await fetch(`${API_BASE_URL}/driver/orders/${orderId}/location`, {
+    updateLocation: (orderId, payload) =>
+        httpRequest(`/driver/orders/${orderId}/location`, {
             method: 'PUT',
-            headers: buildAuthHeaders(true),
-            body: JSON.stringify(payload),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to update driver location'));
-        return response.json();
-    },
+            auth: true,
+            body: payload,
+            fallbackError: 'Failed to update driver location',
+        }),
 
-    markDelivered: async (orderId) => {
-        const response = await fetch(`${API_BASE_URL}/driver/orders/${orderId}/deliver`, {
+    markDelivered: (orderId) =>
+        httpRequest(`/driver/orders/${orderId}/deliver`, {
             method: 'POST',
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) throw new Error(await extractErrorMessage(response, 'Failed to mark delivered'));
-        return response.json();
-    },
+            auth: true,
+            fallbackError: 'Failed to mark delivered',
+        }),
 };
 
 export const recommendationAPI = {
     getGeneral: async (limit = 6) => {
-        const response = await fetch(`${API_BASE_URL}/discovery/recommendations?limit=${limit}`, {
-            headers: buildAuthHeaders(false),
-        });
-        if (!response.ok) return [];
-        return response.json();
+        try {
+            return await httpRequest(`/discovery/recommendations?limit=${limit}`, { auth: true });
+        } catch {
+            return [];
+        }
     },
 };
 
 export const realtimeAPI = {
     subscribe: (onEvent) => {
-        const token = localStorage.getItem('authToken');
+        const token = safeGetStorage('authToken');
         if (!token || typeof EventSource === 'undefined') {
             return () => {};
         }
 
-        const source = new EventSource(`${API_BASE_URL}/realtime/stream?token=${encodeURIComponent(token)}`);
+        let disposed = false;
+        let source = null;
+        let handlers = [];
+        let retryTimer = null;
+        let retryDelayMs = 2000;
         const eventTypes = ['notification', 'order_status', 'order_dispatched', 'driver_location'];
 
-        const handlers = eventTypes.map((type) => {
-            const handler = (evt) => {
-                try {
-                    const data = evt.data ? JSON.parse(evt.data) : {};
-                    onEvent?.(type, data);
-                } catch {
-                    onEvent?.(type, {});
-                }
-            };
-            source.addEventListener(type, handler);
-            return [type, handler];
-        });
-
-        source.onerror = () => {
-            // EventSource reconnects automatically on transient disconnects
+        const cleanupSource = () => {
+            if (source) {
+                handlers.forEach(([type, handler]) => source.removeEventListener(type, handler));
+                source.close();
+                source = null;
+                handlers = [];
+            }
         };
 
+        const connect = async () => {
+            if (disposed || !safeGetStorage('authToken')) return;
+            try {
+                const { ticket } = await httpRequest('/realtime/ticket', {
+                    method: 'POST',
+                    auth: true,
+                    fallbackError: 'SSE ticket request failed',
+                });
+                if (disposed || !ticket) return;
+
+                source = new EventSource(`${API_BASE_URL}/realtime/stream?ticket=${encodeURIComponent(ticket)}`);
+                retryDelayMs = 2000;
+
+                handlers = eventTypes.map((type) => {
+                    const handler = (evt) => {
+                        try {
+                            const data = evt.data ? JSON.parse(evt.data) : {};
+                            onEvent?.(type, data);
+                        } catch {
+                            onEvent?.(type, {});
+                        }
+                    };
+                    source.addEventListener(type, handler);
+                    return [type, handler];
+                });
+
+                source.onerror = () => {
+                    cleanupSource();
+                    if (!disposed && safeGetStorage('authToken')) {
+                        retryTimer = window.setTimeout(connect, retryDelayMs);
+                        retryDelayMs = Math.min(30000, retryDelayMs * 2);
+                    }
+                };
+            } catch {
+                if (!disposed && safeGetStorage('authToken')) {
+                    retryTimer = window.setTimeout(connect, retryDelayMs);
+                    retryDelayMs = Math.min(30000, retryDelayMs * 2);
+                }
+            }
+        };
+
+        connect();
+
         return () => {
-            handlers.forEach(([type, handler]) => source.removeEventListener(type, handler));
-            source.close();
+            disposed = true;
+            if (retryTimer) window.clearTimeout(retryTimer);
+            cleanupSource();
         };
     },
 };

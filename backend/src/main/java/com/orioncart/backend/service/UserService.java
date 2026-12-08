@@ -1,11 +1,15 @@
 package com.orioncart.backend.service;
 
+import com.orioncart.backend.dto.RegisterRequest;
+import com.orioncart.backend.dto.UserDTO;
 import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -17,35 +21,49 @@ public class UserService {
     @Autowired
     private LoyaltyService loyaltyService;
 
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
     @Autowired(required = false)
     private EmailService emailService;
 
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    @Transactional
+    public User registerCustomer(RegisterRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Registration payload is required");
+        }
+        User user = new User();
+        user.setName(request.getName() != null ? request.getName().trim() : null);
+        user.setEmail(request.getEmail());
+        user.setPassword(request.getPassword());
+        user.setReferredByCode(request.getReferredByCode());
+        user.setRole(User.Role.CUSTOMER);
+        return registerUser(user);
+    }
 
+    @Transactional
     public User registerUser(User user) {
-        // Validate required fields
         if (user.getEmail() == null || user.getEmail().trim().isEmpty()) {
             throw new IllegalArgumentException("Email is required");
         }
-        // Check duplicate email
-        if (userRepository.findByEmail(user.getEmail()).isPresent()) {
+        String normalizedEmail = user.getEmail().trim().toLowerCase(Locale.ROOT);
+        user.setEmail(normalizedEmail);
+
+        if (user.getPassword() == null || user.getPassword().trim().length() < 6) {
+            throw new IllegalArgumentException("Password must be at least 6 characters");
+        }
+        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
             throw new IllegalArgumentException("An account with that email already exists");
         }
-        // Ensure a role is set; default to CUSTOMER if not provided
-        if (user.getRole() == null) {
-            try {
-                user.setRole(User.Role.CUSTOMER);
-            } catch (Exception ignored) {}
-        }
+
+        // Public registration always creates CUSTOMER accounts; elevated roles are provisioned separately.
+        user.setRole(User.Role.CUSTOMER);
         if (user.getPhoneVerified() == null) {
             user.setPhoneVerified(false);
         }
         user.setReferralCode(generateReferralCode(user.getName()));
-        // Hash password before saving
-        if (user.getPassword() != null && !user.getPassword().isEmpty()) {
-            String hashed = passwordEncoder.encode(user.getPassword());
-            user.setPassword(hashed);
-        }
+        user.setPassword(passwordEncoder.encode(user.getPassword()));
+
         User saved = userRepository.save(user);
         loyaltyService.initializeUserLoyalty(saved);
         loyaltyService.createReferralForNewUser(saved, user.getReferredByCode());
@@ -59,9 +77,22 @@ public class UserService {
         return saved;
     }
 
+    public UserDTO toDto(User user) {
+        UserDTO dto = new UserDTO();
+        dto.setId(user.getId());
+        dto.setEmail(user.getEmail());
+        dto.setName(user.getName());
+        dto.setRole(user.getRole() != null ? user.getRole().name() : null);
+        dto.setShopName(user.getShopName());
+        dto.setReferralCode(user.getReferralCode());
+        return dto;
+    }
+
     public Optional<User> login(String email, String password) {
-        // In a real app, use BCrypt and JWT. For this demo, simple plain text check.
-        Optional<User> user = userRepository.findByEmail(email);
+        if (email == null || password == null) {
+            return Optional.empty();
+        }
+        Optional<User> user = userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT));
         if (user.isPresent()) {
             String storedHash = user.get().getPassword();
             if (storedHash != null && passwordEncoder.matches(password, storedHash)) {
@@ -75,10 +106,21 @@ public class UserService {
         return userRepository.findById(id);
     }
 
+    public Optional<User> findByEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return Optional.empty();
+        }
+        return userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT));
+    }
+
+    @Transactional
     public Optional<User> becomeSeller(Long userId) {
         Optional<User> maybe = userRepository.findById(userId);
         if (maybe.isPresent()) {
             User user = maybe.get();
+            if (user.getRole() == User.Role.ADMIN || user.getRole() == User.Role.DRIVER) {
+                throw new IllegalArgumentException("Current role cannot be switched directly to SHOPKEEPER");
+            }
             user.setRole(User.Role.SHOPKEEPER);
             userRepository.save(user);
             return Optional.of(user);
@@ -102,4 +144,3 @@ public class UserService {
         return candidate;
     }
 }
-

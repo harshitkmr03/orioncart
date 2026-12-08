@@ -1,6 +1,7 @@
 package com.orioncart.backend.service;
 
 import com.orioncart.backend.dto.NotificationDTO;
+import com.orioncart.backend.event.RealtimePushEvent;
 import com.orioncart.backend.model.Notification;
 import com.orioncart.backend.model.Order;
 import com.orioncart.backend.model.Product;
@@ -9,6 +10,7 @@ import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.NotificationRepository;
 import com.orioncart.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,7 +36,7 @@ public class NotificationService {
     private UserRepository userRepository;
 
     @Autowired(required = false)
-    private RealtimeEventService realtimeEventService;
+    private ApplicationEventPublisher eventPublisher;
 
     public List<NotificationDTO> getNotifications(Long userId) {
         return notificationRepository.findByRecipient_IdOrderByCreatedAtDesc(userId).stream()
@@ -199,8 +201,8 @@ public class NotificationService {
         notification.setLink(link);
         notification.setCreatedAt(LocalDateTime.now());
         Notification saved = notificationRepository.save(notification);
-        if (realtimeEventService != null) {
-            realtimeEventService.sendToUser(recipientId, "notification", toDto(saved));
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new RealtimePushEvent(recipientId, "notification", toDto(saved)));
         }
     }
 

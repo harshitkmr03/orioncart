@@ -1,15 +1,9 @@
+-- Ensure PostGIS extension is enabled (shop table and spatial GiST index are managed by V1 & V22)
 CREATE EXTENSION IF NOT EXISTS postgis;
 
-CREATE TABLE shop (
+CREATE TABLE IF NOT EXISTS shop (
   id BIGSERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
-  location geometry(Point,4326) NOT NULL
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION
 );
-
-CREATE INDEX idx_shop_location
-ON shop USING GIST (location);
-
-INSERT INTO shop (name, location)
-VALUES
-('Demo Shop A', ST_SetSRID(ST_MakePoint(77.5946, 12.9716),4326)),
-('Demo Shop B', ST_SetSRID(ST_MakePoint(77.6, 12.975),4326));

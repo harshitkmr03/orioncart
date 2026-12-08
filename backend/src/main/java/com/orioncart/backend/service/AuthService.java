@@ -12,19 +12,34 @@ import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AuthService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final long SSE_TICKET_TTL_SECONDS = 60L;
+
     private final Key signingKey;
     private final long expirationMillis;
+    private final SecureRandom secureRandom = new SecureRandom();
+    private final Map<String, SseTicket> sseTickets = new ConcurrentHashMap<>();
+
+    private record SseTicket(Long userId, Instant expiresAt) {}
 
     public AuthService(@Value("${jwt.secret:}") String jwtSecret,
-                       @Value("${jwt.expiration:86400000}") long jwtExpiration) {
+                       @Value("${jwt.expiration:86400000}") long jwtExpiration,
+                       @Value("${app.security.allow-ephemeral-jwt:true}") boolean allowEphemeralJwt) {
         if (jwtSecret == null || jwtSecret.isBlank() || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
-            log.warn("JWT_SECRET is missing or shorter than 32 bytes; generating an ephemeral HMAC-SHA256 key for this runtime. Set JWT_SECRET in production.");
+            if (!allowEphemeralJwt) {
+                throw new IllegalStateException("JWT_SECRET must be configured and at least 32 bytes when app.security.allow-ephemeral-jwt=false");
+            }
+            log.warn("JWT_SECRET is missing or shorter than 32 bytes; generating an ephemeral HMAC-SHA256 key for local/dev runtime.");
             this.signingKey = Keys.secretKeyFor(SignatureAlgorithm.HS256);
         } else {
             this.signingKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
@@ -45,17 +60,30 @@ public class AuthService {
                 .compact();
     }
 
+    public Optional<Claims> parseTokenClaims(String token) {
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Jws<Claims> parsed = Jwts.parserBuilder()
+                    .setSigningKey(signingKey)
+                    .build()
+                    .parseClaimsJws(token);
+            return Optional.of(parsed.getBody());
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+
     public Optional<Long> getUserIdForToken(String token) {
         if (token != null && !token.isBlank()) {
-            try {
-                Jws<Claims> parsed = Jwts.parserBuilder()
-                        .setSigningKey(signingKey)
-                        .build()
-                        .parseClaimsJws(token);
-                String sub = parsed.getBody().getSubject();
-                return Optional.of(Long.parseLong(sub));
-            } catch (Exception ex) {
-                // Continue to check SecurityContextHolder
+            Optional<Claims> claimsOpt = parseTokenClaims(token);
+            if (claimsOpt.isPresent()) {
+                try {
+                    return Optional.of(Long.parseLong(claimsOpt.get().getSubject()));
+                } catch (NumberFormatException ignored) {
+                    // Fall through to SecurityContextHolder check
+                }
             }
         }
 
@@ -68,9 +96,28 @@ public class AuthService {
         return Optional.empty();
     }
 
-    public void invalidateToken(String token) {
-        // Stateless JWTs cannot be invalidated server-side without additional storage.
-        // For now, no-op. To support invalidation, persist tokens or use a revocation list.
+    /**
+     * Generates a single-use, short-lived opaque ticket for EventSource SSE streams so long-lived JWTs
+     * do not need to be placed in URL query strings.
+     */
+    public String createSseTicket(Long userId) {
+        Instant now = Instant.now();
+        sseTickets.entrySet().removeIf(entry -> now.isAfter(entry.getValue().expiresAt()));
+        byte[] bytes = new byte[24];
+        secureRandom.nextBytes(bytes);
+        String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        sseTickets.put(ticket, new SseTicket(userId, now.plusSeconds(SSE_TICKET_TTL_SECONDS)));
+        return ticket;
+    }
+
+    public Optional<Long> consumeSseTicket(String ticket) {
+        if (ticket == null || ticket.isBlank()) {
+            return Optional.empty();
+        }
+        SseTicket entry = sseTickets.remove(ticket.trim());
+        if (entry == null || Instant.now().isAfter(entry.expiresAt())) {
+            return Optional.empty();
+        }
+        return Optional.of(entry.userId());
     }
 }
-

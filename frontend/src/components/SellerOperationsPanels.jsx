@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BarChart3, Loader2, Plus, RefreshCw, ShieldAlert, Tag, TrendingUp } from 'lucide-react';
 import { couponAPI, disputeAPI, productAPI, shopAPI } from '../services/api';
+import { useToast } from '../context/toastStore';
 
 const URGENCY_STYLES = {
     CRITICAL: 'bg-red-100 text-red-700',
@@ -9,6 +10,7 @@ const URGENCY_STYLES = {
 };
 
 const SellerOperationsPanels = ({ shopId, activeTab, onInventoryChanged }) => {
+    const toast = useToast();
     const [days, setDays] = useState(7);
     const [trends, setTrends] = useState(null);
     const [restockList, setRestockList] = useState([]);
@@ -93,16 +95,20 @@ const SellerOperationsPanels = ({ shopId, activeTab, onInventoryChanged }) => {
     };
 
     const handleRespondDispute = async (disputeId, resolve, issueRefund) => {
-        const reply = window.prompt(
-            issueRefund ? 'Enter refund confirmation note:' : 'Enter response to buyer:',
-            issueRefund ? 'Approved refund from store' : 'Investigated and addressed'
-        );
+        const reply = await toast.prompt({
+            title: issueRefund ? 'Approve Refund & Close Dispute' : 'Respond to Buyer',
+            message: issueRefund ? 'Enter refund confirmation note:' : 'Enter response to buyer:',
+            defaultValue: issueRefund ? 'Approved refund from store' : 'Investigated and addressed',
+            confirmLabel: 'Send Response',
+        });
         if (reply === null) return;
         try {
             const updated = await disputeAPI.respond(disputeId, { response: reply, resolve, issueRefund });
             setDisputes((prev) => prev.map((d) => (d.id === disputeId ? updated : d)));
+            toast.success('Dispute response saved.');
         } catch (err) {
             setError(err.message || 'Failed to update dispute');
+            toast.error(err.message || 'Failed to update dispute');
         }
     };
 

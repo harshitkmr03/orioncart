@@ -5,7 +5,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.List;
-import java.util.Optional;
 
 public interface ShopRepository extends JpaRepository<Shop, Long> {
 
@@ -24,5 +23,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long> {
     List<Shop> findNearby(@Param("lat") double lat, @Param("lon") double lon, @Param("radius") double radius);
 
     List<Shop> findByNameContainingIgnoreCase(String name);
-}
 
+    @Query("SELECT COUNT(s) FROM Shop s WHERE s.verified IS NULL OR s.verified = true")
+    long countVerifiedOrDefaultShops();
+}

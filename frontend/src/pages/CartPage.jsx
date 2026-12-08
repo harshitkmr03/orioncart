@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Minus, Plus, Trash2, ShoppingBag, ArrowLeft, Cloud, Layers } from 'lucide-react';
 import { groupItemsByShop } from '../utils/orderUtils';
+import { handleProductImageError, resolveProductImage } from '../utils/productImages';
 
 export default function CartPage({ items: controlledItems, onUpdateQuantity, onRemove, onClear, serverSynced, cartReady = true }) {
   const isControlled = Array.isArray(controlledItems);
@@ -135,7 +136,8 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
                         {/* Product Image */}
                         <div className="flex-shrink-0">
                           <img
-                            src={item.imageUrl || item.image || 'https://via.placeholder.com/100'}
+                            src={resolveProductImage(item)}
+                            onError={handleProductImageError}
                             alt={item.name}
                             className="w-24 h-24 object-cover rounded-lg bg-gray-100"
                           />
@@ -150,24 +152,30 @@ export default function CartPage({ items: controlledItems, onUpdateQuantity, onR
                           <div className="flex items-center gap-4">
                             <div className="flex items-center border border-gray-300 rounded-lg">
                               <button
+                                type="button"
                                 onClick={() => updateQuantity(item.id, -1)}
                                 className="p-2 hover:bg-gray-100"
+                                aria-label={`Decrease quantity of ${item.name}`}
                               >
                                 <Minus size={16} />
                               </button>
                               <span className="px-4 py-2 font-medium text-gray-900">{item.quantity}</span>
                               <button
+                                type="button"
                                 onClick={() => updateQuantity(item.id, 1)}
                                 disabled={Number.isFinite(Number(item.availableStock)) && item.quantity >= Number(item.availableStock)}
                                 className="p-2 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                aria-label={`Increase quantity of ${item.name}`}
                               >
                                 <Plus size={16} />
                               </button>
                             </div>
 
                             <button
+                              type="button"
                               onClick={() => removeItem(item.id)}
                               className="text-red-600 hover:text-red-700 hover:bg-red-50 p-2 rounded"
+                              aria-label={`Remove ${item.name} from cart`}
                             >
                               <Trash2 size={18} />
                             </button>

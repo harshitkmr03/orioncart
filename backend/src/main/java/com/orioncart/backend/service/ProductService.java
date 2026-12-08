@@ -4,9 +4,11 @@ import com.orioncart.backend.dto.ProductBulkUploadError;
 import com.orioncart.backend.dto.ProductBulkUploadResult;
 import com.orioncart.backend.model.Shop;
 import com.orioncart.backend.model.Product;
+import com.orioncart.backend.model.StockAdjustmentEvent;
 import com.orioncart.backend.model.StockAlertSubscription;
 import com.orioncart.backend.repository.ProductRepository;
 import com.orioncart.backend.repository.ShopRepository;
+import com.orioncart.backend.repository.StockAdjustmentEventRepository;
 import com.orioncart.backend.repository.StockAlertSubscriptionRepository;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -46,6 +48,9 @@ public class ProductService {
     @Autowired
     private StockAlertSubscriptionRepository stockAlertRepository;
 
+    @Autowired(required = false)
+    private StockAdjustmentEventRepository stockAdjustmentEventRepository;
+
     public Product addProduct(Product product) {
         validateProduct(product.getName(), product.getPrice(), product.getStockQuantity());
         product.setShop(resolveShop(product));
@@ -64,6 +69,108 @@ public class ProductService {
 
     public List<Product> getAllProducts() {
         return productRepository.findAll();
+    }
+
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<Product> getProductsPage(org.springframework.data.domain.Pageable pageable) {
+        return productRepository.findAll(pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<Product> searchCatalog(
+            String q,
+            String category,
+            Double minPrice,
+            Double maxPrice,
+            Boolean inStock,
+            Boolean onSale,
+            String sortBy,
+            org.springframework.data.domain.Pageable pageable) {
+        String normalizedQ = q != null && !q.isBlank() ? q.trim().toLowerCase() : null;
+        String normalizedCat = category != null && !category.isBlank() && !"all".equalsIgnoreCase(category.trim())
+                ? category.trim().toLowerCase()
+                : null;
+
+        java.util.Comparator<Product> comparator = buildCatalogComparator(sortBy);
+        List<Product> filtered = productRepository.findAll().stream()
+                .filter(p -> {
+                    if (normalizedQ == null) return true;
+                    String name = p.getName() != null ? p.getName().toLowerCase() : "";
+                    String desc = p.getDescription() != null ? p.getDescription().toLowerCase() : "";
+                    String cat = resolveEffectiveCategory(p).toLowerCase();
+                    return name.contains(normalizedQ) || desc.contains(normalizedQ) || cat.contains(normalizedQ);
+                })
+                .filter(p -> normalizedCat == null || resolveEffectiveCategory(p).equalsIgnoreCase(normalizedCat))
+                .filter(p -> minPrice == null || p.getPrice() >= minPrice)
+                .filter(p -> maxPrice == null || p.getPrice() <= maxPrice)
+                .filter(p -> !Boolean.TRUE.equals(inStock) || p.getOnlineAvailableStock() > 0)
+                .filter(p -> !Boolean.TRUE.equals(onSale) || (p.getMrp() != null && p.getMrp() > p.getPrice()))
+                .sorted(comparator)
+                .toList();
+
+        int start = (int) pageable.getOffset();
+        if (start >= filtered.size()) {
+            return new org.springframework.data.domain.PageImpl<>(List.of(), pageable, filtered.size());
+        }
+        int end = Math.min(start + pageable.getPageSize(), filtered.size());
+        return new org.springframework.data.domain.PageImpl<>(filtered.subList(start, end), pageable, filtered.size());
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> getDistinctCategories() {
+        java.util.Set<String> categories = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        productRepository.findAll().forEach(p -> {
+            String cat = resolveEffectiveCategory(p);
+            if (!cat.isBlank()) {
+                categories.add(cat);
+            }
+        });
+        shopRepository.findAll().forEach(s -> {
+            if (s.getCategory() != null && !s.getCategory().isBlank()) {
+                categories.add(s.getCategory().trim());
+            }
+        });
+        return new ArrayList<>(categories);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Product> getInStockAlternatives(Long productId, int limit) {
+        Product target = productRepository.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        String targetCategory = resolveEffectiveCategory(target);
+        double targetPrice = target.getPrice();
+        int maxResults = Math.max(1, Math.min(12, limit));
+
+        return productRepository.findAll().stream()
+                .filter(p -> !p.getId().equals(target.getId()) && p.getOnlineAvailableStock() > 0)
+                .sorted(java.util.Comparator
+                        .comparing((Product p) -> !targetCategory.isBlank() && targetCategory.equalsIgnoreCase(resolveEffectiveCategory(p)))
+                        .reversed()
+                        .thenComparingDouble(p -> Math.abs(p.getPrice() - targetPrice)))
+                .limit(maxResults)
+                .toList();
+    }
+
+    private String resolveEffectiveCategory(Product p) {
+        if (p.getCategory() != null && !p.getCategory().isBlank()) {
+            return p.getCategory().trim();
+        }
+        if (p.getShop() != null && p.getShop().getCategory() != null && !p.getShop().getCategory().isBlank()) {
+            return p.getShop().getCategory().trim();
+        }
+        return "";
+    }
+
+    private java.util.Comparator<Product> buildCatalogComparator(String sortBy) {
+        if (sortBy == null) {
+            return java.util.Comparator.comparing(Product::getId);
+        }
+        return switch (sortBy.trim().toLowerCase()) {
+            case "price-low" -> java.util.Comparator.comparingDouble(Product::getPrice);
+            case "price-high" -> java.util.Comparator.comparingDouble(Product::getPrice).reversed();
+            case "newest" -> java.util.Comparator.comparing(Product::getId).reversed();
+            default -> java.util.Comparator.comparing(Product::getId);
+        };
     }
 
     public List<Product> getProductsByShop(Long shopId) {
@@ -88,7 +195,7 @@ public class ProductService {
     }
 
     public Product updateProduct(Long productId, Product updated) {
-        Product product = productRepository.findById(productId)
+        Product product = productRepository.findByIdForUpdate(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
         validateProduct(updated.getName(), updated.getPrice(), updated.getStockQuantity());
         int previousStock = product.getStockQuantity();
@@ -116,6 +223,58 @@ public class ProductService {
 
     public Product quickUpdateStock(Long productId, int quantity) {
         return updateStock(productId, quantity);
+    }
+
+    /**
+     * Applies an idempotent relative stock delta (e.g. walk-in counter sale `-2`) safely under row lock,
+     * ensuring offline queued store sales never overwrite concurrent online orders.
+     */
+    public Product adjustStockDelta(Long productId, int delta, String eventId, String reason) {
+        if (delta == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stock adjustment delta cannot be zero");
+        }
+        String normalizedEventId = trimToNull(eventId);
+        if (normalizedEventId != null && stockAdjustmentEventRepository != null) {
+            var existing = stockAdjustmentEventRepository.findByEventId(normalizedEventId);
+            if (existing.isPresent()) {
+                return productRepository.findById(productId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+            }
+        }
+
+        Product product = productRepository.findByIdForUpdate(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        int previousStock = product.getStockQuantity();
+        int nextStock = Math.max(0, previousStock + delta);
+        product.setStockQuantity(nextStock);
+        product.setLastStockUpdateAt(LocalDateTime.now());
+        Product saved = productRepository.save(product);
+
+        if (normalizedEventId != null && stockAdjustmentEventRepository != null) {
+            StockAdjustmentEvent event = new StockAdjustmentEvent();
+            event.setEventId(normalizedEventId);
+            event.setProductId(productId);
+            event.setDelta(delta);
+            event.setReason(trimToNull(reason) != null ? trimToNull(reason) : "WALK_IN_SALE");
+            event.setPreviousStock(previousStock);
+            event.setResultingStock(nextStock);
+            stockAdjustmentEventRepository.save(event);
+        }
+
+        notificationService.notifyLowStockIfNeeded(saved, previousStock);
+        notifyRestockSubscribersIfNeeded(saved, previousStock);
+        return saved;
+    }
+
+    public Product updateOfflineReserve(Long productId, int offlineReserve) {
+        if (offlineReserve < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Offline reserve cannot be negative");
+        }
+        Product product = productRepository.findByIdForUpdate(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        product.setOfflineReserve(offlineReserve);
+        product.setLastStockUpdateAt(LocalDateTime.now());
+        return productRepository.save(product);
     }
 
     public ProductBulkUploadResult processBulkUpload(MultipartFile file, Long shopId) {

@@ -14,7 +14,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/discovery")
-@CrossOrigin(origins = "*")
 public class DiscoveryController {
 
     @Autowired

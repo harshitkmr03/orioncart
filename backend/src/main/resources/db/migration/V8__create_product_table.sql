@@ -1,14 +1,9 @@
--- Create product inventory table
+-- Ensure product inventory table exists (full columns defined in V1 and V13/V25)
 CREATE TABLE IF NOT EXISTS product (
-  id SERIAL PRIMARY KEY,
-  sku VARCHAR(255) UNIQUE,
+  id BIGSERIAL PRIMARY KEY,
+  sku VARCHAR(100),
   name VARCHAR(512) NOT NULL,
-  quantity INTEGER NOT NULL DEFAULT 0,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+  stock_qty INTEGER NOT NULL DEFAULT 0,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  shop_id BIGINT REFERENCES shop(id) ON DELETE CASCADE
 );
-
--- Example rows
-INSERT INTO product (sku, name, quantity) VALUES
-('SKU-1001', 'Demo Product A', 10),
-('SKU-1002', 'Demo Product B', 5)
-ON CONFLICT DO NOTHING;

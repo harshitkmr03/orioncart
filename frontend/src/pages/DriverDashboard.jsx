@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, MapPin, Navigation, Package, RefreshCw, Truck } from 'lucide-react';
 import { driverAPI } from '../services/api';
 import { formatStatusLabel, statusBadgeClass } from '../utils/orderUtils';
+import PortalShell from '../components/ui/PortalShell';
 
 const DriverDashboard = () => {
     const [orders, setOrders] = useState([]);
@@ -93,24 +94,21 @@ const DriverDashboard = () => {
     }
 
     return (
-        <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div>
-                    <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">OrionCart Fleet</p>
-                    <h1 className="mt-1 text-2xl font-bold text-slate-900">Driver Delivery Queue</h1>
-                    <p className="mt-1 text-sm text-slate-500">
-                        Signed in as {currentUser.name || currentUser.email} ({currentUser.role})
-                    </p>
-                </div>
+        <PortalShell
+            badge="OrionCart Fleet"
+            title="Driver Delivery Queue"
+            subtitle={`Signed in as ${currentUser.name || currentUser.email} (${currentUser.role})`}
+            headerActions={
                 <button
                     type="button"
                     onClick={loadQueue}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                     <RefreshCw className="h-4 w-4" />
                     Refresh Queue
                 </button>
-            </div>
+            }
+        >
 
             {error && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -200,7 +198,7 @@ const DriverDashboard = () => {
                     })}
                 </div>
             )}
-        </div>
+        </PortalShell>
     );
 };
 

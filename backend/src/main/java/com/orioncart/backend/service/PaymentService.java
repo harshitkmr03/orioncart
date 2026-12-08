@@ -1,21 +1,33 @@
 package com.orioncart.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orioncart.backend.dto.PaymentWebhookRequest;
 import com.orioncart.backend.model.Order;
 import com.orioncart.backend.model.OrderItem;
 import com.orioncart.backend.model.Payment;
 import com.orioncart.backend.model.PaymentWebhook;
 import com.orioncart.backend.model.Product;
+import com.orioncart.backend.model.Shop;
 import com.orioncart.backend.repository.PaymentRepository;
 import com.orioncart.backend.repository.PaymentWebhookRepository;
 import com.orioncart.backend.repository.ProductRepository;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.Mac;
@@ -24,15 +36,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-
 
 @Service
 public class PaymentService {
@@ -59,6 +73,10 @@ public class PaymentService {
     @Autowired
     private PaymentWebhookRepository paymentWebhookRepository;
 
+    private static final String DEFAULT_DEV_WEBHOOK_SECRET = "orioncart-dev-webhook-secret";
+    private static final String DEFAULT_DEV_RAZORPAY_SECRET = "orioncart-razorpay-sandbox-secret";
+    private static final String RAZORPAY_ORDERS_API = "https://api.razorpay.com/v1/orders";
+
     @Value("${payment.webhook.secret:orioncart-dev-webhook-secret}")
     private String webhookSecret;
 
@@ -71,46 +89,86 @@ public class PaymentService {
     @Value("${razorpay.sandbox:true}")
     private boolean razorpaySandbox;
 
+    @Value("${app.security.allow-ephemeral-jwt:true}")
+    private boolean allowEphemeralJwt;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private RestTemplate restTemplate = createDefaultRestTemplate();
+
+    private static RestTemplate createDefaultRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(5000);
+        return new RestTemplate(factory);
+    }
+
+    void setRestTemplate(RestTemplate restTemplate) {
+        this.restTemplate = restTemplate;
+    }
+
+    @PostConstruct
+    public void validateProductionSecrets() {
+        if (!allowEphemeralJwt) {
+            if (webhookSecret == null || webhookSecret.isBlank()
+                    || DEFAULT_DEV_WEBHOOK_SECRET.equals(webhookSecret.trim())) {
+                throw new IllegalStateException(
+                        "payment.webhook.secret must be explicitly configured when app.security.allow-ephemeral-jwt=false");
+            }
+            if (!razorpaySandbox && (razorpayKeySecret == null || razorpayKeySecret.isBlank()
+                    || DEFAULT_DEV_RAZORPAY_SECRET.equals(razorpayKeySecret.trim()))) {
+                throw new IllegalStateException(
+                        "razorpay.key.secret must be explicitly configured when razorpay.sandbox=false");
+            }
+        }
+    }
+
     @Transactional
     public Order processPaymentAndCreateOrder(Order order) {
-        return processPaymentAndCreateOrder(order, "CARD", null);
+        return processPaymentAndCreateOrder(order, "CARD", null, true);
+    }
+
+    @Transactional
+    public Order processPaymentAndCreateOrder(Order order, String paymentMethod, String providerReference) {
+        return processPaymentAndCreateOrder(order, paymentMethod, providerReference, true);
     }
 
     /**
-     * Validate pricing & stock authoritatively, create the order, and persist a Payment record.
+     * Validate pricing & stock authoritatively under pessimistic locks, create the order, and persist a Payment record.
      */
     @Transactional
-    public Order processPaymentAndCreateOrder(Order order, String paymentMethod, String providerReference) {
+    public Order processPaymentAndCreateOrder(Order order, String paymentMethod, String providerReference, boolean markCouponUsed) {
         String normalizedMethod = (paymentMethod == null || paymentMethod.isBlank())
                 ? "CARD"
                 : paymentMethod.trim().toUpperCase();
-        log.info("Processing {} payment and validating order (initial amount={})", normalizedMethod, order.getTotalAmount());
+        log.info("Processing {} payment and validating order", normalizedMethod);
 
-        double computedSubtotal = 0.0;
         if (order.getItems() == null || order.getItems().isEmpty()) {
             throw new IllegalArgumentException("Order must contain at least one item");
         }
 
-        for (OrderItem item : order.getItems()) {
+        List<OrderItem> sortedItems = new ArrayList<>(order.getItems());
+        for (OrderItem item : sortedItems) {
             if (item.getQuantity() <= 0) {
                 throw new IllegalArgumentException("Invalid quantity for product");
             }
-            Long productId = item.getProduct() != null ? item.getProduct().getId() : null;
-            if (productId == null) {
+            if (item.getProduct() == null || item.getProduct().getId() == null) {
                 throw new IllegalArgumentException("Missing product id for an order item");
             }
+        }
+        sortedItems.sort(Comparator.comparing(item -> item.getProduct().getId()));
 
-            Optional<Product> maybe = productRepository.findById(productId);
-            if (maybe.isEmpty()) {
-                throw new IllegalArgumentException("Product with id " + productId + " not found");
-            }
-            Product prod = maybe.get();
+        double computedSubtotal = 0.0;
+        Map<Long, Product> lockedProducts = new HashMap<>();
+        for (OrderItem item : sortedItems) {
+            Long productId = item.getProduct().getId();
+            Product prod = lockedProducts.computeIfAbsent(productId, id ->
+                    productRepository.findByIdForUpdate(id)
+                            .orElseThrow(() -> new IllegalArgumentException("Product with id " + id + " not found")));
 
             if (prod.getStockQuantity() < item.getQuantity()) {
                 throw new IllegalArgumentException("Insufficient stock for product " + prod.getId());
             }
 
-            // Use authoritative product price and shop id
             item.setProduct(prod);
             item.setPrice(prod.getPrice());
             if (prod.getShop() != null) {
@@ -122,13 +180,13 @@ public class PaymentService {
 
         computedSubtotal = roundCurrency(computedSubtotal);
 
-        Set<com.orioncart.backend.model.Shop> orderShops = order.getItems().stream()
+        Set<Shop> orderShops = order.getItems().stream()
                 .map(OrderItem::getProduct)
                 .map(Product::getShop)
                 .collect(Collectors.toSet());
         Set<Long> shopIds = orderShops.stream()
-                .filter(java.util.Objects::nonNull)
-                .map(com.orioncart.backend.model.Shop::getId)
+                .filter(Objects::nonNull)
+                .map(Shop::getId)
                 .collect(Collectors.toSet());
 
         double couponDiscount = 0.0;
@@ -163,12 +221,18 @@ public class PaymentService {
         boolean isCod = "COD".equals(normalizedMethod);
         order.setPaymentStatus(isCod ? "PENDING" : "PAID");
 
-        // Persist order and order items
         Order created = orderService.createOrder(order);
         if (created.getCustomer() != null && created.getCustomer().getId() != null) {
-            loyaltyService.consumeRedeemedPoints(created.getCustomer().getId(), created.getLoyaltyPointsRedeemed(), created.getId(), Math.max(0, computedSubtotal - couponDiscount));
+            loyaltyService.consumeRedeemedPoints(
+                    created.getCustomer().getId(),
+                    created.getLoyaltyPointsRedeemed(),
+                    created.getId(),
+                    Math.max(0, computedSubtotal - couponDiscount)
+            );
         }
-        couponService.markCouponUsed(created.getCouponCode());
+        if (markCouponUsed) {
+            couponService.markCouponUsed(created.getCouponCode());
+        }
 
         Payment payment = new Payment();
         payment.setOrderId(created.getId());
@@ -196,12 +260,24 @@ public class PaymentService {
                 ? "CARD"
                 : paymentMethod.trim().toUpperCase();
 
-        Map<Long, List<OrderItem>> itemsByShop = new LinkedHashMap<>();
-        for (OrderItem item : baseOrder.getItems()) {
+        if ("RAZORPAY".equals(normalizedMethod) && providerReference != null && !providerReference.isBlank()) {
+            String trimmedRef = providerReference.trim();
+            if (paymentRepository.existsByProviderPaymentIdStartingWith(trimmedRef)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Razorpay payment already processed");
+            }
+        }
+
+        List<OrderItem> sortedInput = new ArrayList<>(baseOrder.getItems());
+        for (OrderItem item : sortedInput) {
             if (item.getQuantity() <= 0 || item.getProduct() == null || item.getProduct().getId() == null) {
                 throw new IllegalArgumentException("Each order item must specify a valid product id and positive quantity");
             }
-            Product prod = productRepository.findById(item.getProduct().getId())
+        }
+        sortedInput.sort(Comparator.comparing(item -> item.getProduct().getId()));
+
+        Map<Long, List<OrderItem>> itemsByShop = new LinkedHashMap<>();
+        for (OrderItem item : sortedInput) {
+            Product prod = productRepository.findByIdForUpdate(item.getProduct().getId())
                     .orElseThrow(() -> new IllegalArgumentException("Product not found: " + item.getProduct().getId()));
             if (prod.getShop() == null || prod.getShop().getId() == null) {
                 throw new IllegalArgumentException("Product " + prod.getId() + " is not linked to a shop");
@@ -215,7 +291,7 @@ public class PaymentService {
         }
 
         if (itemsByShop.size() <= 1) {
-            return List.of(processPaymentAndCreateOrder(baseOrder, normalizedMethod, providerReference));
+            return List.of(processPaymentAndCreateOrder(baseOrder, normalizedMethod, providerReference, true));
         }
 
         int totalLoyaltyRequested = baseOrder.getLoyaltyPointsRedeemed() == null ? 0 : Math.max(0, baseOrder.getLoyaltyPointsRedeemed());
@@ -228,6 +304,7 @@ public class PaymentService {
         int remainingLoyalty = totalLoyaltyRequested;
         int index = 0;
         int totalShops = itemsByShop.size();
+        boolean couponAppliedToAnySubOrder = false;
 
         for (Map.Entry<Long, List<OrderItem>> entry : itemsByShop.entrySet()) {
             index++;
@@ -265,6 +342,7 @@ public class PaymentService {
                 try {
                     couponService.validateCoupon(baseOrder.getCouponCode(), shopSubtotal, Set.of(entry.getKey()));
                     subOrder.setCouponCode(baseOrder.getCouponCode());
+                    couponAppliedToAnySubOrder = true;
                 } catch (Exception ignored) {
                     // Coupon not applicable to this specific shop slice
                 }
@@ -273,7 +351,11 @@ public class PaymentService {
             String subProviderRef = providerReference != null && !providerReference.isBlank()
                     ? providerReference.trim() + "-S" + entry.getKey()
                     : null;
-            createdOrders.add(processPaymentAndCreateOrder(subOrder, normalizedMethod, subProviderRef));
+            createdOrders.add(processPaymentAndCreateOrder(subOrder, normalizedMethod, subProviderRef, false));
+        }
+
+        if (couponAppliedToAnySubOrder) {
+            couponService.markCouponUsed(baseOrder.getCouponCode());
         }
 
         return createdOrders;
@@ -284,8 +366,10 @@ public class PaymentService {
         if (order == null || order.getItems() == null || order.getItems().isEmpty()) {
             throw new IllegalArgumentException("Order must contain at least one item");
         }
+        Map<Long, List<OrderItem>> itemsByShop = new LinkedHashMap<>();
         double subtotal = 0.0;
-        Set<com.orioncart.backend.model.Shop> orderShops = new java.util.HashSet<>();
+        Set<Shop> orderShops = new java.util.HashSet<>();
+
         for (OrderItem item : order.getItems()) {
             if (item.getQuantity() <= 0 || item.getProduct() == null || item.getProduct().getId() == null) {
                 throw new IllegalArgumentException("Invalid order item");
@@ -297,11 +381,12 @@ public class PaymentService {
             }
             if (prod.getShop() != null) {
                 orderShops.add(prod.getShop());
+                itemsByShop.computeIfAbsent(prod.getShop().getId(), ignored -> new ArrayList<>()).add(item);
             }
             subtotal += prod.getPrice() * item.getQuantity();
         }
         subtotal = roundCurrency(subtotal);
-        Set<Long> shopIds = orderShops.stream().map(com.orioncart.backend.model.Shop::getId).collect(Collectors.toSet());
+        Set<Long> shopIds = orderShops.stream().map(Shop::getId).collect(Collectors.toSet());
         double couponDiscount = (order.getCouponCode() != null && !order.getCouponCode().isBlank())
                 ? couponService.calculateDiscount(order.getCouponCode(), subtotal, shopIds)
                 : 0.0;
@@ -310,12 +395,23 @@ public class PaymentService {
                 : 0.0;
         double discountedSubtotal = roundCurrency(Math.max(0, subtotal - Math.min(subtotal, couponDiscount + loyaltyDiscount)));
         double tax = roundCurrency(discountedSubtotal * 0.05);
-        double deliveryCharge = orderShops.size() <= 1
-                ? Optional.ofNullable(deliveryService.calculateOrderPricing(order, orderShops).deliveryCharge()).orElse(0)
-                : (order.getFulfillmentType() == Order.DeliveryMethod.PICKUP ? 0.0 : 15.0 * orderShops.size());
+
+        double deliveryCharge;
+        if (orderShops.size() <= 1) {
+            deliveryCharge = Optional.ofNullable(deliveryService.calculateOrderPricing(order, orderShops).deliveryCharge()).orElse(0);
+        } else {
+            deliveryCharge = orderShops.stream()
+                    .mapToDouble(shop -> Optional.ofNullable(deliveryService.calculateOrderPricing(order, Set.of(shop)).deliveryCharge()).orElse(0))
+                    .sum();
+            deliveryCharge = roundCurrency(deliveryCharge);
+        }
+
         double grandTotal = roundCurrency(discountedSubtotal + tax + deliveryCharge);
         long amountPaise = Math.round(grandTotal * 100);
-        String rzpOrderId = "order_rcpt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        String receiptId = "rcpt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        String rzpOrderId = razorpaySandbox
+                ? "order_" + receiptId
+                : createLiveRazorpayOrder(amountPaise, receiptId);
 
         return Map.of(
                 "keyId", razorpayKeyId,
@@ -325,6 +421,34 @@ public class PaymentService {
                 "currency", "INR",
                 "sandboxMode", razorpaySandbox
         );
+    }
+
+    private String createLiveRazorpayOrder(long amountPaise, String receiptId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBasicAuth(razorpayKeyId, razorpayKeySecret, StandardCharsets.UTF_8);
+
+        Map<String, Object> payload = Map.of(
+                "amount", amountPaise,
+                "currency", "INR",
+                "receipt", receiptId
+        );
+
+        try {
+            ResponseEntity<JsonNode> response = restTemplate.postForEntity(
+                    RAZORPAY_ORDERS_API,
+                    new HttpEntity<>(payload, headers),
+                    JsonNode.class
+            );
+            String liveOrderId = response.getBody() != null ? response.getBody().path("id").asText("") : "";
+            if (liveOrderId.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Razorpay order creation returned empty id");
+            }
+            return liveOrderId;
+        } catch (RestClientException ex) {
+            log.warn("Razorpay live order creation failed: {}", ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to create live Razorpay order");
+        }
     }
 
     public Map<String, String> authorizeSandboxRazorpayPayment(String razorpayOrderId) {
@@ -359,22 +483,50 @@ public class PaymentService {
     }
 
     @Transactional
+    public Map<String, Object> processRawWebhook(String idempotencyKeyHeader,
+                                                 String webhookSignature,
+                                                 String razorpaySignature,
+                                                 String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook payload is required");
+        }
+        PaymentWebhookRequest request = parseWebhookPayload(rawBody);
+        if (request.getEvent() == null || request.getEvent().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook event is required");
+        }
+
+        if (razorpaySignature != null && !razorpaySignature.isBlank()) {
+            if (!verifyHmacSignature(rawBody, razorpaySignature)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Razorpay webhook signature");
+            }
+        } else {
+            String signedPayload = buildSignedWebhookPayload(request);
+            if (!verifyHmacSignature(signedPayload, webhookSignature)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid webhook signature");
+            }
+        }
+
+        return applyWebhookEvent(idempotencyKeyHeader, request);
+    }
+
+    @Transactional
     public Map<String, Object> processWebhook(String idempotencyKeyHeader, String signature, PaymentWebhookRequest request) {
         if (request == null || request.getEvent() == null || request.getEvent().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook event is required");
         }
+        String signedPayload = buildSignedWebhookPayload(request);
+        if (!verifyHmacSignature(signedPayload, signature)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid webhook signature");
+        }
+        return applyWebhookEvent(idempotencyKeyHeader, request);
+    }
+
+    private Map<String, Object> applyWebhookEvent(String idempotencyKeyHeader, PaymentWebhookRequest request) {
         String key = (idempotencyKeyHeader != null && !idempotencyKeyHeader.isBlank())
                 ? idempotencyKeyHeader.trim()
                 : request.getIdempotencyKey();
         if (key == null || key.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency key is required");
-        }
-
-        String signedPayload = request.getEvent() + ":" +
-                (request.getProviderPaymentId() != null ? request.getProviderPaymentId() : "") + ":" +
-                (request.getOrderId() != null ? request.getOrderId() : "");
-        if (!verifyHmacSignature(signedPayload, signature)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid webhook signature");
         }
 
         Optional<PaymentWebhook> existing = paymentWebhookRepository.findByIdempotencyKey(key);
@@ -401,6 +553,9 @@ public class PaymentService {
             case "refund.processed" -> {
                 payment.setStatus("REFUNDED");
                 order.setPaymentStatus("REFUNDED");
+                if (order.getStatus() != Order.OrderStatus.CANCELLED) {
+                    orderService.updateStatus(order.getId(), Order.OrderStatus.CANCELLED);
+                }
             }
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported webhook event: " + request.getEvent());
         }
@@ -416,7 +571,11 @@ public class PaymentService {
             webhook.setCreatedAt(OffsetDateTime.now());
         }
         webhook.setProcessedAt(OffsetDateTime.now());
-        paymentWebhookRepository.save(webhook);
+        try {
+            paymentWebhookRepository.saveAndFlush(webhook);
+        } catch (DataIntegrityViolationException duplicate) {
+            return Map.of("status", "already_processed", "idempotencyKey", key);
+        }
 
         return Map.of(
                 "status", "processed",
@@ -424,6 +583,40 @@ public class PaymentService {
                 "orderId", order.getId(),
                 "paymentStatus", payment.getStatus()
         );
+    }
+
+    private PaymentWebhookRequest parseWebhookPayload(String rawBody) {
+        try {
+            JsonNode root = objectMapper.readTree(rawBody);
+            PaymentWebhookRequest req = new PaymentWebhookRequest();
+            req.setEvent(root.path("event").asText(null));
+            req.setIdempotencyKey(root.path("idempotencyKey").asText(null));
+
+            String providerPaymentId = root.path("providerPaymentId").asText(null);
+            if ((providerPaymentId == null || providerPaymentId.isBlank()) && root.has("payload")) {
+                JsonNode entity = root.path("payload").path("payment").path("entity");
+                if (entity.hasNonNull("id")) {
+                    providerPaymentId = entity.get("id").asText();
+                }
+                if (root.path("orderId").isMissingNode() && entity.path("notes").hasNonNull("orderId")) {
+                    req.setOrderId(entity.path("notes").path("orderId").asLong());
+                }
+            }
+            req.setProviderPaymentId(providerPaymentId);
+
+            if (req.getOrderId() == null && root.hasNonNull("orderId")) {
+                req.setOrderId(root.get("orderId").asLong());
+            }
+            return req;
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid webhook JSON payload");
+        }
+    }
+
+    private String buildSignedWebhookPayload(PaymentWebhookRequest request) {
+        return request.getEvent() + ":" +
+                (request.getProviderPaymentId() != null ? request.getProviderPaymentId() : "") + ":" +
+                (request.getOrderId() != null ? request.getOrderId() : "");
     }
 
     public String computeHmacSignature(String payload) {
@@ -468,4 +661,3 @@ public class PaymentService {
         return Math.round(value * 100.0) / 100.0;
     }
 }
-

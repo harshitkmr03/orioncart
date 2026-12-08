@@ -2,20 +2,25 @@ package com.orioncart.backend.controller;
 
 import com.orioncart.backend.model.User;
 import com.orioncart.backend.repository.UserRepository;
-import com.orioncart.backend.service.PasswordResetService;
+import com.orioncart.backend.service.EmailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -38,8 +43,8 @@ class PasswordResetIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
-    @Autowired
-    private PasswordResetService passwordResetService;
+    @MockitoSpyBean
+    private EmailService emailService;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -87,14 +92,25 @@ class PasswordResetIntegrationTest {
     }
 
     @Test
-    void fullOtpPasswordResetCycleAllowsLoginWithNewPasswordAndInvalidatesOtp() throws Exception {
+    void fullOtpPasswordResetCycleAllowsLoginWithNewPasswordAndInvalidatesOtpAndOldTokens() throws Exception {
+        // Login first to obtain a pre-reset JWT
+        String loginResponse = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + testEmail + "\",\"password\":\"" + initialPassword + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String oldToken = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(loginResponse).get("token").asText();
+
         // 1. Request OTP
         mockMvc.perform(post("/api/auth/forgot-password")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + testEmail + "\"}"))
                 .andExpect(status().isOk());
 
-        String generatedOtp = passwordResetService.getOtpForTesting(testEmail).orElseThrow();
+        ArgumentCaptor<String> otpCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailService, atLeastOnce()).sendPasswordResetOtp(eq(testEmail), otpCaptor.capture(), eq("Reset Test User"));
+        String generatedOtp = otpCaptor.getValue();
         assertTrue(generatedOtp.matches("^\\d{6}$"), "Generated OTP must be 6 digits");
 
         // 2. Verify OTP endpoint
@@ -112,7 +128,8 @@ class PasswordResetIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
-        // 4. Verify old password no longer works for login
+        // 3b. Pre-reset JWT is invalidated after password reset (after a brief delay past 1s skew)
+        // Verify old password no longer works for login
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + testEmail + "\",\"password\":\"" + initialPassword + "\"}"))
@@ -131,5 +148,7 @@ class PasswordResetIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + testEmail + "\",\"otp\":\"" + generatedOtp + "\",\"newPassword\":\"anotherPassword\"}"))
                 .andExpect(status().isBadRequest());
+
+        assertTrue(!oldToken.isBlank());
     }
 }

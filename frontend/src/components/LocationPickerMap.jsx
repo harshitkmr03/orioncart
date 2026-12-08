@@ -22,6 +22,7 @@ import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-lea
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { searchPlaces, reverseGeocode } from '../services/placesService';
+import { useToast } from '../context/toastStore';
 
 // ── Fix Leaflet default icon paths inside Vite bundler ───────────────────────
 delete L.Icon.Default.prototype._getIconUrl;
@@ -95,6 +96,7 @@ const GLOBAL_CSS = `
 
 // ── Real-time geocoding search bar ────────────────────────────────────────────
 const GeoSearchBar = ({ onSelect }) => {
+    const toast = useToast();
     const [query, setQuery]           = useState('');
     const [results, setResults]       = useState([]);
     const [status, setStatus]         = useState('idle'); // idle | loading | done | gps
@@ -191,7 +193,7 @@ const GeoSearchBar = ({ onSelect }) => {
 
     // GPS – detect user location
     const handleGPS = () => {
-        if (!navigator.geolocation) { alert('Geolocation not supported in this browser.'); return; }
+        if (!navigator.geolocation) { toast.error('Geolocation not supported in this browser.'); return; }
         setStatus('gps');
         navigator.geolocation.getCurrentPosition(
             async (pos) => {
@@ -208,7 +210,7 @@ const GeoSearchBar = ({ onSelect }) => {
             },
             (err) => {
                 setStatus('idle');
-                alert('Could not get location: ' + (err.message || 'Permission denied'));
+                toast.error('Could not get location: ' + (err.message || 'Permission denied'));
             },
             { enableHighAccuracy: true, timeout: 10000 }
         );

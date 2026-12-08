@@ -46,10 +46,12 @@ const QuickStockControl = ({ productId, initialStock, onUpdate }) => {
     return (
         <div className="flex items-center space-x-3" data-testid="quick-stock-control">
             <button
+                type="button"
                 onClick={decrement}
                 disabled={loading || stock <= 0}
                 className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 disabled:opacity-50 transition-colors"
                 data-testid="decrement-btn"
+                aria-label="Decrease stock quantity"
             >
                 <Minus size={14} />
             </button>
@@ -69,10 +71,12 @@ const QuickStockControl = ({ productId, initialStock, onUpdate }) => {
             </div>
 
             <button
+                type="button"
                 onClick={increment}
                 disabled={loading}
                 className="w-8 h-8 flex items-center justify-center rounded-full bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
                 data-testid="increment-btn"
+                aria-label="Increase stock quantity"
             >
                 <Plus size={14} />
             </button>

@@ -1,16 +1,92 @@
 services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: orioncart-postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-orioncart}
+      POSTGRES_USER: ${SPRING_DATASOURCE_USERNAME:-orioncart}
+      POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-orioncart_dev_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - orioncart_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SPRING_DATASOURCE_USERNAME:-orioncart} -d ${DB_NAME:-orioncart}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+    container_name: orioncart-notification-service
+    environment:
+      NOTIFICATION_SERVICE_PORT: 7071
+      OUTBOX_HMAC_SECRET: ${OUTBOX_HMAC_SECRET:-orioncart-outbox-dev-secret}
+    ports:
+      - "7071:7071"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7071/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
     container_name: orioncart-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      notification-service:
+        condition: service_started
     environment:
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL}
-      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
-      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
-      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-none}
-      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-false}
-      SERVER_PORT: 7070
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-orioncart}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-orioncart}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-orioncart_dev_pass}
+      JWT_SECRET: ${JWT_SECRET:-orioncart-local-compose-jwt-secret-min-32-chars}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-orioncart-local-webhook-secret}
+      RAZORPAY_SANDBOX: ${RAZORPAY_SANDBOX:-true}
+      APP_DEMO_SEED_ENABLED: ${APP_DEMO_SEED_ENABLED:-true}
+      APP_DEMO_SEED_PASSWORD: ${APP_DEMO_SEED_PASSWORD:-password}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      NOTIFICATION_SERVICE_URL: http://notification-service:7071
+      OUTBOX_HMAC_SECRET: ${OUTBOX_HMAC_SECRET:-orioncart-outbox-dev-secret}
+      PORT: 7070
     ports:
       - "7070:7070"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7070/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
 
+  frontend:
+    build:
+      context: ./frontend
+    container_name: orioncart-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_SCHEME: http
+      BACKEND_EXTERNAL_HOSTNAME: backend:7070
+    ports:
+      - "5173:10000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:10000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  orioncart_pgdata:

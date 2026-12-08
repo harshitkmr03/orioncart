@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Download, FileSpreadsheet, UploadCloud } from 'lucide-react';
 import { productAPI } from '../services/api';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 const BulkUpload = ({ shopId, onSuccess }) => {
     const [open, setOpen] = useState(false);
@@ -24,6 +25,8 @@ const BulkUpload = ({ shopId, onSuccess }) => {
         setOpen(false);
         resetState();
     };
+
+    useModalAccessibility(open, closeModal);
 
     const onFileChange = (event) => {
         setFile(event.target.files && event.target.files[0]);
@@ -97,11 +100,16 @@ const BulkUpload = ({ shopId, onSuccess }) => {
             </button>
 
             {open && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="bulk-upload-modal-title"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
+                >
                     <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
                         <div className="flex items-start justify-between gap-4">
                             <div>
-                                <h3 className="text-lg font-bold text-gray-900">Bulk Upload Inventory</h3>
+                                <h3 id="bulk-upload-modal-title" className="text-lg font-bold text-gray-900">Bulk Upload Inventory</h3>
                                 <p className="mt-1 text-sm text-gray-600">
                                     Use the template for columns: <span className="font-medium">SKU, Product Name, Price, Quantity, Category</span>.
                                     Low stock threshold, image URL, and description are optional extras.

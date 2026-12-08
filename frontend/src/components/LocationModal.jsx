@@ -12,11 +12,13 @@
  *  - Map view auto-pans on selection
  */
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X, MapPin, Navigation } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { searchPlaces, reverseGeocode } from '../services/placesService';
+import { useToast } from '../context/toastStore';
 
 // Fix default icon paths so markers show up under Vite bundling
 delete L.Icon.Default.prototype._getIconUrl;
@@ -93,6 +95,7 @@ const CSS = `
 
 // ── Main Modal ────────────────────────────────────────────────────────────────
 const LocationModal = ({ isOpen, onClose, onSelect }) => {
+    const toast = useToast();
     const [query, setQuery]           = useState('');
     const [results, setResults]       = useState([]);
     const [status, setStatus]         = useState('idle'); // idle | loading | gps
@@ -135,15 +138,20 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
         return () => clearTimeout(id);
     }, [isOpen]);
 
-    // Reverse geocode on pin change
+    // Reverse geocode on pin change (ignore out-of-order responses)
     useEffect(() => {
         if (!position) return;
+        let cancelled = false;
         reverseGeocode(position[0], position[1])
             .then(addr => {
+                if (cancelled) return;
                 if (addr) setAddress(addr);
                 else setAddress(`${position[0].toFixed(5)}, ${position[1].toFixed(5)}`);
             })
-            .catch(() => setAddress(`${position[0].toFixed(5)}, ${position[1].toFixed(5)}`));
+            .catch(() => {
+                if (!cancelled) setAddress(`${position[0].toFixed(5)}, ${position[1].toFixed(5)}`);
+            });
+        return () => { cancelled = true; };
     }, [position]);
 
     // Real-time search with Google Places + Photon fallback
@@ -206,17 +214,17 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
     };
 
     const handleGPS = () => {
-        if (!navigator.geolocation) { alert('Geolocation not supported.'); return; }
+        if (!navigator.geolocation) { toast.error('Geolocation is not supported in this browser.'); return; }
         setStatus('gps');
         navigator.geolocation.getCurrentPosition(
             pos => { setPosition([pos.coords.latitude, pos.coords.longitude]); setStatus('idle'); },
-            err => { setStatus('idle'); alert('Could not get location: ' + (err.message || 'denied')); },
+            err => { setStatus('idle'); toast.error('Could not get location: ' + (err.message || 'denied')); },
             { enableHighAccuracy: true, timeout: 10000 }
         );
     };
 
     const handleConfirm = () => {
-        if (!position) { alert('Please pick a location.'); return; }
+        if (!position) { toast.warning('Please pick a location on the map or search first.'); return; }
         const payload = { displayName: address || `${position[0].toFixed(5)}, ${position[1].toFixed(5)}`, lat: position[0], lon: position[1] };
         try { localStorage.setItem('selectedLocation', JSON.stringify(payload)); } catch { /* ignore storage failure */ }
         onSelect?.(payload);
@@ -226,12 +234,17 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
     const isLoading = status === 'loading';
     const isGPS     = status === 'gps';
 
-    return (
-        <div style={{
-            position: 'fixed', inset: 0, zIndex: 9999,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 16, background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)',
-        }}>
+    return createPortal(
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select delivery location"
+            style={{
+                position: 'fixed', inset: 0, zIndex: 9999,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                padding: 16, background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)',
+            }}
+        >
             <style>{CSS}</style>
             <div style={{
                 background: '#fff', borderRadius: 24, boxShadow: '0 24px 64px rgba(0,0,0,0.18)',
@@ -250,7 +263,7 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
                 </div>
 
                 {/* Body */}
-                <div style={{ padding: '16px 24px 20px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                <div className="grid grid-cols-1 gap-4 p-4 sm:p-6 md:grid-cols-2">
 
                     {/* Left: search + results */}
                     <div ref={wrapperRef} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -420,7 +433,8 @@ const LocationModal = ({ isOpen, onClose, onSelect }) => {
                     </button>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 

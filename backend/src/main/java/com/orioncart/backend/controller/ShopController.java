@@ -19,7 +19,6 @@ import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/shops")
-@CrossOrigin(origins = "*")
 public class ShopController {
 
     @Autowired
@@ -82,8 +81,19 @@ public class ShopController {
     }
 
     @GetMapping
-    public List<Shop> getAllShops() {
-        return shopService.getAllShops();
+    public ResponseEntity<List<Shop>> getAllShops(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        if (page != null) {
+            int p = Math.max(0, page);
+            int s = Math.min(100, Math.max(1, size == null ? 20 : size));
+            var result = shopService.getShopsPage(org.springframework.data.domain.PageRequest.of(p, s));
+            return ResponseEntity.ok()
+                    .header("X-Total-Count", String.valueOf(result.getTotalElements()))
+                    .header("X-Total-Pages", String.valueOf(result.getTotalPages()))
+                    .body(result.getContent());
+        }
+        return ResponseEntity.ok(shopService.getAllShops());
     }
 
     @GetMapping("/category/{category}")

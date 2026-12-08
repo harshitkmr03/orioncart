@@ -46,6 +46,29 @@ services:
         generateValue: true
       - key: JWT_EXPIRATION_MS
         value: "86400000"
+      - key: OUTBOX_RELAY_ENABLED
+        value: "true"
+      - key: OUTBOX_HMAC_SECRET
+        value: orioncart-outbox-prod-secret
+      - key: NOTIFICATION_SERVICE_URL
+        fromService:
+          name: orioncart-notification-service
+          type: web
+          property: hostport
+
+  - type: web
+    name: orioncart-notification-service
+    runtime: docker
+    rootDir: services/notification-service
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NOTIFICATION_SERVICE_PORT
+        value: "10000"
+      - key: OUTBOX_HMAC_SECRET
+        value: orioncart-outbox-prod-secret
 
   - type: web
     name: orioncart-frontend

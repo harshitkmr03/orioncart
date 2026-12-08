@@ -92,4 +92,31 @@ class Phase2MigrationTest {
             }
         }
     }
+
+    @Test
+    void migratesFullV1ToV26FromBlankPostgresDatabase() throws SQLException {
+        String url = System.getProperty("phase2.test.jdbcUrl", "");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                url.startsWith("jdbc:postgresql:"),
+                "Full Flyway Postgres migration test is only executed against a PostgreSQL datasource");
+
+        String username = System.getProperty("phase2.test.username", "postgres");
+        String password = System.getProperty("phase2.test.password", "postgres");
+        String schema = "flyway_clean_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+
+        try (Connection connection = DriverManager.getConnection(url, username, password);
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA " + schema);
+            try {
+                Flyway.configure()
+                        .dataSource(url, username, password)
+                        .schemas(schema)
+                        .locations("classpath:db/migration")
+                        .load()
+                        .migrate();
+            } finally {
+                statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            }
+        }
+    }
 }

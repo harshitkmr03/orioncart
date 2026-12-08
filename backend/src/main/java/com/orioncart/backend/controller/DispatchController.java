@@ -2,10 +2,12 @@ package com.orioncart.backend.controller;
 
 import com.orioncart.backend.dto.OrderDTO;
 import com.orioncart.backend.mapper.OrderMapper;
+import com.orioncart.backend.model.Order;
 import com.orioncart.backend.service.AuthService;
 import com.orioncart.backend.service.DispatchService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -14,7 +16,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/driver")
-@CrossOrigin(origins = "*")
 public class DispatchController {
 
     @Autowired private DispatchService dispatchService;
@@ -22,11 +23,24 @@ public class DispatchController {
     @Autowired private AuthService authService;
 
     @GetMapping("/orders")
-    public List<OrderDTO> listDriverOrders(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+    public ResponseEntity<List<OrderDTO>> listDriverOrders(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
         Long driverId = requireUser(token);
-        return dispatchService.getDriverQueue(driverId).stream()
-                .map(orderMapper::toDTO)
-                .toList();
+        List<Order> all = dispatchService.getDriverQueue(driverId);
+        if (page != null) {
+            int p = Math.max(0, page);
+            int s = Math.min(100, Math.max(1, size == null ? 20 : size));
+            int from = Math.min(p * s, all.size());
+            int to = Math.min(from + s, all.size());
+            int totalPages = (int) Math.ceil((double) all.size() / s);
+            return ResponseEntity.ok()
+                    .header("X-Total-Count", String.valueOf(all.size()))
+                    .header("X-Total-Pages", String.valueOf(totalPages))
+                    .body(all.subList(from, to).stream().map(orderMapper::toDTO).toList());
+        }
+        return ResponseEntity.ok(all.stream().map(orderMapper::toDTO).toList());
     }
 
     @PostMapping("/orders/{id}/claim")

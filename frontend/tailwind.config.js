@@ -28,7 +28,8 @@ export default {
                 'token-danger': '#FF3B30',
             },
             fontFamily: {
-                sans: ['Outfit', 'Inter', 'sans-serif'],
+                sans: ['Inter', 'system-ui', 'sans-serif'],
+                display: ['Outfit', 'Inter', 'system-ui', 'sans-serif'],
             },
             spacing: {
                 'token-1': '4px',

@@ -1,0 +1,14 @@
+{
+  "name": "orioncart-notification-service",
+  "version": "1.0.0",
+  "description": "Async notification & dead-letter microservice consuming OrionCart Transactional Outbox events",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

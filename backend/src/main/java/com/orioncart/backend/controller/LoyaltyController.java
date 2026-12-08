@@ -14,7 +14,6 @@ import java.util.Map;
 @RestController
 @Validated
 @RequestMapping("/api")
-@CrossOrigin(origins = "*")
 public class LoyaltyController {
 
     @Autowired
